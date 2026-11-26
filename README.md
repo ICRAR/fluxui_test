@@ -150,7 +150,7 @@ python -m pip install -e '.[dev]'
 ruff check .
 ```
 
-GitHub Actions runs the same lint checks on pull requests and pushes to `main`.
+GitHub Actions runs the same lint checks on pull requests and pushes to any branch.
 Existing lint findings are being addressed separately.
 
 ## Troubleshooting
