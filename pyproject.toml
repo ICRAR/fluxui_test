@@ -14,6 +14,9 @@ dependencies = [
     "ruamel.yaml>=0.18",
 ]
 
+[project.optional-dependencies]
+test = ["scipy"]
+
 [project.scripts]
 fluxui = "fluxui.__main__:main"
 
