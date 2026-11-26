@@ -1,0 +1,484 @@
+"""Local, fluxcore-backed implementation of the fluxui provider contract.
+
+This is the standalone demo provider. It reads the site configs from a local
+data root, builds/caches L1, applies L2 QC, and writes NetCDF for the UI.
+
+The UI never imports this module directly; it only depends on FluxProvider.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import xarray as xr
+import yaml
+from fluxcore import (
+    SiteContext,
+    build_dataset_from_context,
+    build_runtime_config,
+    build_site_metadata_from_file,
+    load_dependency_defaults,
+    load_qc_config,
+    load_range_defaults,
+    resolve_qc_config,
+    validate_L1_config_structure,
+)
+
+# apply_qc is not part of fluxcore's public API. The demo provider uses it
+# directly because fluxcore exposes no public in-memory L2 entry point.
+from fluxcore.orchestration.qc_pipeline import apply_qc
+from ruamel.yaml import YAML
+
+DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
+GOOD_CODES = (0, 10)
+
+
+def _leading_comment_block(path: Path | None) -> str:
+    """Return leading blank/comment lines from a YAML file.
+
+    ruamel.yaml preserves comments attached to keys, but a comments-only file
+    (or a standalone header before the first key) has no key to attach them to,
+    so the demo provider keeps that block explicitly.
+    """
+    if path is None or not path.exists():
+        return ""
+    block: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped == "" or stripped.startswith("#"):
+            block.append(line)
+        else:
+            break
+    return "".join(block)
+
+
+def _netcdf_safe(value: Any) -> Any:
+    """Flatten nested list/dict metadata attributes for NetCDF writing."""
+    if isinstance(value, dict):
+        return json.dumps(value)
+    if isinstance(value, list) and any(isinstance(item, (list, dict)) for item in value):
+        return json.dumps(value)
+    return value
+
+
+def export_netcdf(ds: xr.Dataset, output_path: Path) -> None:
+    """Squeeze singleton spatial dims and write a NetCDF file atomically."""
+    spatial = [dim for dim in ("latitude", "longitude") if dim in ds.dims]
+    if spatial:
+        ds = ds.squeeze(spatial, drop=True)
+    ds = ds.drop_vars("crs", errors="ignore")
+    ds.attrs = {key: _netcdf_safe(value) for key, value in ds.attrs.items()}
+    for name in ds.variables:
+        if ds[name].attrs:
+            ds[name].attrs = {
+                key: _netcdf_safe(value) for key, value in ds[name].attrs.items()
+            }
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(
+        f"{output_path.stem}.tmp{output_path.suffix}"
+    )
+    tmp_path.unlink(missing_ok=True)
+    ds.to_netcdf(tmp_path)
+    tmp_path.replace(output_path)
+
+
+def netcdf_bytes(ds: xr.Dataset) -> bytes:
+    """Return a NetCDF file as bytes, without leaving a temp file behind."""
+    with tempfile.NamedTemporaryFile(suffix=".nc", delete=False) as fh:
+        tmp = Path(fh.name)
+    try:
+        export_netcdf(ds, tmp)
+        return tmp.read_bytes()
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def collect_instruments(site_config_path: Path) -> set[str]:
+    """Return every instrument name referenced by the site config."""
+    config = yaml.safe_load(site_config_path.read_text(encoding="utf-8"))
+    instruments: set[str] = set()
+    for variable in config["variables"].values():
+        for raw_input in variable["input_variables"]:
+            instrument = raw_input["instrument"]
+            if isinstance(instrument, dict):
+                instruments.update(instrument.values())
+            else:
+                instruments.add(instrument)
+    return instruments
+
+
+def variable_metadata(ds: xr.Dataset) -> list[dict[str, Any]]:
+    """Describe each QC'd variable, including how many records it flags."""
+    records = ds.sizes["time"]
+    variables = []
+    for name in sorted(ds.data_vars):
+        if name.endswith("_QCFlag") or name == "crs":
+            continue
+        attrs = ds[name].attrs
+        flag_name = f"{name}_QCFlag"
+        flagged = 0
+        if flag_name in ds:
+            codes = ds[flag_name].values
+            flagged = int(((codes != 0) & (codes != 10)).sum())
+        variables.append(
+            {
+                "name": name,
+                "long_name": attrs.get("long_name", name),
+                "units": attrs.get("units", ""),
+                "standard_name": attrs.get("standard_name", ""),
+                "height": attrs.get("height"),
+                "flagged": flagged,
+                "records": records,
+                "flag_variable": flag_name if flag_name in ds else None,
+            }
+        )
+    return variables
+
+
+class LocalProvider:
+    """File-based provider for the standalone demo."""
+
+    def __init__(
+        self,
+        data_root: str | Path | None = None,
+        metadata_root: str | Path | None = None,
+        config_root: str | Path | None = None,
+    ) -> None:
+        configured = data_root or os.environ.get("FLUXUI_DATA_ROOT")
+        self.data_root = Path(configured).expanduser().resolve() if configured else DEFAULT_DATA_ROOT
+        metadata_configured = metadata_root or os.environ.get("FLUXUI_METADATA_ROOT")
+        self.metadata_root = (
+            Path(metadata_configured).expanduser().resolve()
+            if metadata_configured
+            else self.data_root / "site_metadata"
+        )
+        config_configured = config_root or os.environ.get("FLUXUI_CONFIG_ROOT")
+        self.config_root = (
+            Path(config_configured).expanduser().resolve()
+            if config_configured
+            else self.data_root / "site_configs"
+        )
+        self.processed_dir = self.data_root / "processed"
+        self.working_dir = self.data_root / "working"
+        self._l1_cache: dict[str, xr.Dataset] = {}
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------------
+    # Paths
+    # ------------------------------------------------------------------
+    def _site_config_dir(self) -> Path:
+        return self.config_root / "operational"
+
+    def _l1_config_path(self, site: str) -> Path:
+        return self._site_config_dir() / f"{site}.yml"
+
+    def _l2_config_dir(self) -> Path:
+        return self._site_config_dir() / "L2"
+
+    def _operational_l2_path(self, site: str) -> Path:
+        return self._l2_config_dir() / f"{site}.yml"
+
+    def _working_l2_path(self, site: str) -> Path:
+        return self.working_dir / "L2" / f"{site}.yml"
+
+    def _active_l2_path(self, site: str) -> Path:
+        working = self._working_l2_path(site)
+        return working if working.exists() else self._operational_l2_path(site)
+
+    def _active_l2_dir(self, site: str) -> Path:
+        return self._active_l2_path(site).parent
+
+    def _metadata_path(self, site: str) -> Path:
+        return self.metadata_root / f"{site}.yml"
+
+    def _raw_dir(self, site: str) -> Path:
+        candidates = [
+            self.data_root / "raw" / site,
+            self.data_root / site.lower(),
+            self.data_root / site,
+        ]
+        for candidate in candidates:
+            if candidate.exists():
+                return candidate
+        return self.data_root / "raw" / site
+
+    def _nc_path(self, site: str, level: str) -> Path:
+        return self.processed_dir / f"{site}_{level}.nc"
+
+    # ------------------------------------------------------------------
+    # Site list / config
+    # ------------------------------------------------------------------
+    def list_sites(self) -> list[str]:
+        config_dir = self._site_config_dir()
+        if not config_dir.exists():
+            return []
+        return sorted(path.stem for path in config_dir.glob("*.yml"))
+
+    def load_l2_config(self, site: str) -> dict[str, Any]:
+        path = self._active_l2_path(site)
+        if not path.exists():
+            return {}
+        with path.open("r", encoding="utf-8") as fh:
+            data = YAML(typ="safe").load(fh)
+        return data or {}
+
+    def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
+        l1 = self.ensure_l1(site)
+        qc = load_qc_config(site, self._active_l2_dir(site))
+        dependency_defaults = load_dependency_defaults()
+        range_defaults = load_range_defaults()
+        resolved = resolve_qc_config(qc, dependency_defaults, range_defaults, l1)
+        raw_site = self.load_l2_config(site)
+
+        result: dict[str, dict[str, Any]] = {}
+        for variable, spec in resolved.variables.items():
+            fields: dict[str, Any] = {}
+            site_spec = raw_site.get(variable) or {}
+            for field, value in spec.model_dump(mode="json").items():
+                if value is None:
+                    continue
+                source = "site"
+                if site_spec.get(field) is None:
+                    if field == "range_check":
+                        default_spec = dependency_defaults.get(variable)
+                        if default_spec and default_spec.range_check is not None:
+                            source = "default"
+                        else:
+                            source = "default"
+                    elif field == "dependency_check":
+                        default_spec = dependency_defaults.get(variable)
+                        if default_spec and default_spec.dependency_check:
+                            source = "default"
+                        else:
+                            source = "derived"
+                    else:
+                        source = "none"
+                fields[field] = {"value": value, "source": source}
+            result[variable] = {"fields": fields}
+        return result
+
+    def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
+        target = self._working_l2_path(site) if draft else self._operational_l2_path(site)
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        base = target if target.exists() else self._operational_l2_path(site)
+        if not base.exists():
+            base = None
+
+        header = _leading_comment_block(base) if base is not None else ""
+        yaml_rt = YAML()
+        yaml_rt.preserve_quotes = True
+        if base is not None:
+            with base.open("r", encoding="utf-8") as fh:
+                data = yaml_rt.load(fh)
+            if data is None:
+                data = {}
+        else:
+            data = {}
+
+        for variable, spec in cfg.items():
+            if variable not in data:
+                data[variable] = spec
+                continue
+            node = data[variable]
+            for field, value in spec.items():
+                node[field] = value
+            for field in list(node.keys()):
+                if field not in spec:
+                    del node[field]
+
+        for variable in list(data.keys()):
+            if variable not in cfg:
+                del data[variable]
+
+        from io import StringIO
+
+        buffer = StringIO()
+        yaml_rt.dump(data, buffer)
+        text = buffer.getvalue()
+        if header and not text.startswith(header):
+            text = header + text
+        target.write_text(text, encoding="utf-8")
+
+        return f"{site}:{datetime.now(UTC).isoformat()}"
+
+    # ------------------------------------------------------------------
+    # Processing
+    # ------------------------------------------------------------------
+    def _build_context(self, site: str) -> SiteContext:
+        l1_config = self._l1_config_path(site)
+        metadata_path = self._metadata_path(site)
+        if not l1_config.exists():
+            raise FileNotFoundError(f"L1 site config not found: {l1_config}")
+        if not metadata_path.exists():
+            raise FileNotFoundError(f"Site metadata not found: {metadata_path}")
+
+        validated = validate_L1_config_structure(file=l1_config)
+        instrument_uris = {
+            name: f"urn:demo:instrument:{name.replace(' ', '_')}"
+            for name in collect_instruments(l1_config)
+        }
+        runtime_config = build_runtime_config(
+            validated,
+            instrument_uris=instrument_uris,
+            input_data_path=self._raw_dir(site),
+        )
+        metadata = build_site_metadata_from_file(metadata_path)
+        return SiteContext(runtime_config=runtime_config, metadata=metadata)
+
+    def ensure_l1(self, site: str) -> xr.Dataset:
+        """Build L1 once and cache it; reuse the NetCDF on later calls."""
+        with self._lock:
+            if site in self._l1_cache:
+                return self._l1_cache[site]
+
+            nc_path = self._nc_path(site, "L1")
+            if nc_path.exists():
+                dataset = xr.open_dataset(nc_path).load()
+            else:
+                dataset = build_dataset_from_context(self._build_context(site))
+                export_netcdf(dataset, nc_path)
+
+            self._l1_cache[site] = dataset
+            return dataset
+
+    def _build_l2(
+        self,
+        site: str,
+        config_dir: Path | None = None,
+        log: list[str] | None = None,
+    ) -> xr.Dataset:
+        messages = log if log is not None else []
+        messages.append("Ensuring L1 dataset (cached)")
+        l1 = self.ensure_l1(site)
+        messages.append(f"L1: {l1.sizes['time']} records")
+
+        qc_dir = config_dir if config_dir is not None else self._active_l2_dir(site)
+        qc = load_qc_config(site, qc_dir)
+        resolved = resolve_qc_config(
+            qc,
+            load_dependency_defaults(),
+            load_range_defaults(),
+            l1,
+        )
+        messages.append(f"Applying QC to {len(resolved.variables)} configured variables")
+
+        # apply_qc mutates the dataset; copy L1 so repeated runs stay clean.
+        l2 = apply_qc(l1.copy(deep=True), resolved)
+        l2.attrs["processing_level"] = "L2"
+
+        export_netcdf(l2, self._nc_path(site, "L2"))
+        self._write_variable_metadata(site, l2)
+        messages.append(f"Exported {self._nc_path(site, 'L2').name}")
+        return l2
+
+    def _write_variable_metadata(self, site: str, ds: xr.Dataset) -> None:
+        payload = {
+            "site": site,
+            "processing_level": ds.attrs.get("processing_level", "L2"),
+            "time_step": int(ds.attrs.get("time_step", 30)),
+            "time_coverage_start": ds.attrs.get("time_coverage_start"),
+            "time_coverage_end": ds.attrs.get("time_coverage_end"),
+            "n_records": ds.sizes["time"],
+            "variables": variable_metadata(ds),
+        }
+        path = self.processed_dir / f"{site}_L2_variables.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def prepare(self, site: str) -> None:
+        """Synchronously build L1 and L2 from the operational L2 config."""
+        print(f"Building L1 for {site} from {self._raw_dir(site)} ...")
+        self.ensure_l1(site)
+        print(f"Applying L2 QC for {site} ...")
+        self._build_l2(site, config_dir=self._l2_config_dir())
+        print(f"Wrote {self._nc_path(site, 'L1')} and {self._nc_path(site, 'L2')}")
+
+    # ------------------------------------------------------------------
+    # Jobs
+    # ------------------------------------------------------------------
+    def submit_run(self, site: str, level: str = "L2", mode: str = "build") -> str:
+        if level != "L2":
+            raise ValueError("This demo supports L2 runs only")
+        if mode not in {"build", "update"}:
+            raise ValueError(f"Unsupported run mode: {mode}")
+
+        job_id = uuid.uuid4().hex
+        job = {
+            "job_id": job_id,
+            "site": site,
+            "level": level,
+            "mode": mode,
+            "status": "queued",
+            "error": None,
+            "log": [],
+        }
+        with self._lock:
+            self._jobs[job_id] = job
+
+        thread = threading.Thread(target=self._run_job, args=(job_id,), daemon=True)
+        thread.start()
+        return job_id
+
+    def _run_job(self, job_id: str) -> None:
+        job = self._jobs[job_id]
+        job["status"] = "running"
+        job["log"].append(f"Starting L2 {job['mode']} for {job['site']}")
+        try:
+            dataset = self._build_l2(job["site"], log=job["log"])
+            job["log"].append(f"L2 complete: {dataset.sizes['time']} records")
+            job["status"] = "done"
+        except Exception as exc:  # noqa: BLE001 - surface failures to the UI
+            job["status"] = "failed"
+            job["error"] = str(exc)
+            job["log"].append(f"FAILED: {exc}")
+
+    def job_status(self, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            raise ValueError(f"Unknown job id: {job_id}")
+        return {key: value for key, value in job.items() if key != "log"}
+
+    def job_log(self, job_id: str) -> list[str]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None:
+            raise ValueError(f"Unknown job id: {job_id}")
+        return list(job["log"])
+
+    # ------------------------------------------------------------------
+    # Dataset access / export
+    # ------------------------------------------------------------------
+    def open_dataset(
+        self,
+        site: str,
+        level: str,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> xr.Dataset:
+        path = self._nc_path(site, level)
+        if not path.exists():
+            raise FileNotFoundError(
+                f"{level} data not found for {site}: {path}. Run a build first."
+            )
+        dataset = xr.open_dataset(path).load()
+        if start is not None or end is not None:
+            dataset = dataset.sel(time=slice(start, end))
+        return dataset
+
+    def export_nc(self, site: str, level: str, year: int) -> bytes:
+        dataset = self.open_dataset(site, level)
+        subset = dataset.sel(time=slice(f"{year}-01-01", f"{year + 1}-01-01"))
+        if subset.sizes.get("time", 0) == 0:
+            raise ValueError(f"No {level} records for {site} in {year}")
+        return netcdf_bytes(subset)

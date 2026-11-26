@@ -1,0 +1,5 @@
+# Install fluxcore first (editable), then this package:
+#   pip install -e ../fluxcore
+#   pip install -e .
+#
+# Runtime dependencies are declared in pyproject.toml.

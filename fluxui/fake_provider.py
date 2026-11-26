@@ -1,0 +1,84 @@
+"""In-memory provider used by tests; no real data or fluxcore needed."""
+
+from __future__ import annotations
+
+import io
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+
+class FakeProvider:
+    """Minimal FluxProvider implementation for unit tests."""
+
+    def __init__(self) -> None:
+        self.config: dict[str, Any] = {}
+        self.jobs: dict[str, dict[str, Any]] = {}
+
+    def list_sites(self) -> list[str]:
+        return ["TestSite"]
+
+    def load_l2_config(self, site: str) -> dict[str, Any]:
+        return dict(self.config)
+
+    def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
+        return {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -2.0, "upper": 30.0},
+                        "source": "site",
+                    }
+                }
+            }
+        }
+
+    def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
+        self.config = dict(cfg)
+        return f"{site}:revision-1"
+
+    def submit_run(self, site: str, level: str = "L2", mode: str = "build") -> str:
+        job_id = "job-1"
+        self.jobs[job_id] = {
+            "job_id": job_id,
+            "site": site,
+            "level": level,
+            "mode": mode,
+            "status": "done",
+            "error": None,
+        }
+        return job_id
+
+    def job_status(self, job_id: str) -> dict[str, Any]:
+        return dict(self.jobs[job_id])
+
+    def job_log(self, job_id: str) -> list[str]:
+        return ["fake run complete"]
+
+    def open_dataset(
+        self,
+        site: str,
+        level: str,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> xr.Dataset:
+        time = pd.date_range("2025-01-01", periods=10, freq="30min")
+        ds = xr.Dataset(
+            {
+                "Fco2": ("time", np.arange(10, dtype=float)),
+                "Fco2_QCFlag": ("time", np.zeros(10, dtype=int)),
+            },
+            coords={"time": time},
+            attrs={"processing_level": level, "time_step": 30},
+        )
+        if start is not None or end is not None:
+            ds = ds.sel(time=slice(start, end))
+        return ds
+
+    def export_nc(self, site: str, level: str, year: int) -> bytes:
+        ds = self.open_dataset(site, level)
+        buffer = io.BytesIO()
+        ds.to_netcdf(buffer)
+        return buffer.getvalue()
