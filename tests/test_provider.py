@@ -127,5 +127,39 @@ class TestLocalProviderRoots(unittest.TestCase):
             self.assertEqual(provider.metadata_root, metadata)
 
 
+class TestBundledMetadata(unittest.TestCase):
+    def test_seeds_missing_metadata_from_fixture(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            provider = LocalProvider(
+                data_root=root, metadata_root=root / "site_metadata"
+            )
+            path = provider.ensure_metadata("Calperum")
+            text = path.read_text(encoding="utf-8")
+            self.assertIn("site_name: Calperum", text)
+            self.assertIn("time_step: 30", text)
+
+    def test_does_not_overwrite_existing_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            metadata_dir = root / "site_metadata"
+            metadata_dir.mkdir()
+            existing = metadata_dir / "Calperum.yml"
+            existing.write_text("site_name: Calperum\nlatitude: 1.0\n", encoding="utf-8")
+
+            provider = LocalProvider(data_root=root, metadata_root=metadata_dir)
+            path = provider.ensure_metadata("Calperum")
+            self.assertEqual(path.read_text(encoding="utf-8"), existing.read_text(encoding="utf-8"))
+
+    def test_unknown_site_raises(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            provider = LocalProvider(
+                data_root=root, metadata_root=root / "site_metadata"
+            )
+            with self.assertRaises(FileNotFoundError):
+                provider.ensure_metadata("NoSuchSite")
+
+
 if __name__ == "__main__":
     unittest.main()

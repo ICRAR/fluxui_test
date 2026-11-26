@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 import uuid
@@ -37,6 +38,7 @@ from fluxcore.orchestration.qc_pipeline import apply_qc
 from ruamel.yaml import YAML
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
+FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
 GOOD_CODES = (0, 10)
 
 
@@ -200,6 +202,28 @@ class LocalProvider:
     def _metadata_path(self, site: str) -> Path:
         return self.metadata_root / f"{site}.yml"
 
+    def ensure_metadata(self, site: str) -> Path:
+        """Return the site metadata path, seeding it from a bundled fixture.
+
+        A fresh install has no site metadata, so the bundled Calperum record is
+        copied into the metadata root on first use. Existing files are never
+        overwritten.
+        """
+        path = self._metadata_path(site)
+        if path.exists():
+            return path
+
+        fixture = FIXTURE_METADATA_DIR / f"{site}.yml"
+        if not fixture.exists():
+            raise FileNotFoundError(
+                f"Site metadata not found: {path}. "
+                f"No bundled fixture exists for {site!r}."
+            )
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(fixture, path)
+        return path
+
     def _raw_dir(self, site: str) -> Path:
         candidates = [
             self.data_root / "raw" / site,
@@ -316,11 +340,9 @@ class LocalProvider:
     # ------------------------------------------------------------------
     def _build_context(self, site: str) -> SiteContext:
         l1_config = self._l1_config_path(site)
-        metadata_path = self._metadata_path(site)
+        metadata_path = self.ensure_metadata(site)
         if not l1_config.exists():
             raise FileNotFoundError(f"L1 site config not found: {l1_config}")
-        if not metadata_path.exists():
-            raise FileNotFoundError(f"Site metadata not found: {metadata_path}")
 
         validated = validate_L1_config_structure(file=l1_config)
         instrument_uris = {
@@ -397,6 +419,7 @@ class LocalProvider:
 
     def prepare(self, site: str) -> None:
         """Synchronously build L1 and L2 from the operational L2 config."""
+        self.ensure_metadata(site)
         print(f"Building L1 for {site} from {self._raw_dir(site)} ...")
         self.ensure_l1(site)
         print(f"Applying L2 QC for {site} ...")

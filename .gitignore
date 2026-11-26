@@ -8,6 +8,8 @@ site_metadata/
 __pycache__/
 *.egg-info/
 .pytest_cache/
+build/
+dist/
 
 # Local planning notes / developer brief (not for publication)
 tmp/
