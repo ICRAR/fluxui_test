@@ -1,7 +1,7 @@
 # fluxui — Calperum L2 NiceGUI demo
 
 A standalone proof of concept for browsing Calperum L2 flux data in a browser.
-The processing step uses [fluxcore](https://github.com/OzFlux/fluxcore) to
+The processing step uses [fluxcore](https://github.com/imchugh/fluxcore) to
 homogenise the raw TOA5 files and apply the L2 quality-control configuration.
 The NiceGUI application displays the generated NetCDF data with ECharts.
 
