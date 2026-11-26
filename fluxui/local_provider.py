@@ -121,7 +121,7 @@ def variable_metadata(ds: xr.Dataset) -> list[dict[str, Any]]:
     """Describe each QC'd variable, including how many records it flags."""
     records = ds.sizes["time"]
     variables = []
-    for name in sorted(ds.data_vars):
+    for name in sorted(map(str, ds.data_vars)):
         if name.endswith("_QCFlag") or name == "crs":
             continue
         attrs = ds[name].attrs
@@ -345,7 +345,7 @@ class LocalProvider:
             raise FileNotFoundError(f"L1 site config not found: {l1_config}")
 
         validated = validate_L1_config_structure(file=l1_config)
-        instrument_uris = {
+        instrument_uris: dict[str, str | None] = {
             name: f"urn:demo:instrument:{name.replace(' ', '_')}"
             for name in collect_instruments(l1_config)
         }

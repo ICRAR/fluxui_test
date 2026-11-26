@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import xarray as xr
 from nicegui import ui
@@ -38,7 +39,7 @@ GOOD_CODES = (0, 10)
 def variable_metadata(ds: xr.Dataset) -> dict[str, dict[str, Any]]:
     """Describe each non-flag data variable from the dataset attributes."""
     meta: dict[str, dict[str, Any]] = {}
-    for name in ds.data_vars:
+    for name in map(str, ds.data_vars):
         if name.endswith("_QCFlag") or name == "crs":
             continue
         attrs = ds[name].attrs
@@ -73,6 +74,8 @@ def build_chart_options(
     l2_sub = l2.sel(time=slice(start_ts, end_ts))
     l1_sub = l1.sel(time=slice(start_ts, end_ts)) if l1 is not None else None
 
+    times = pd.DatetimeIndex(l2_sub["time"].to_numpy())
+
     series: list[dict] = []
     legend: list[str] = []
     finite_min: list[float] = []
@@ -81,14 +84,14 @@ def build_chart_options(
     for name in names:
         item = meta[name]
         label = f"{name} ({item['units']})"
-        values = l2_sub[name].to_pandas()
-        finite_values = values.dropna()
-        if len(finite_values):
+        values = np.asarray(l2_sub[name].to_numpy(), dtype=float)
+        finite_values = values[np.isfinite(values)]
+        if finite_values.size:
             finite_min.append(float(finite_values.min()))
             finite_max.append(float(finite_values.max()))
         data = [
-            [ts.isoformat(), None if pd.isna(value) else float(value)]
-            for ts, value in values.items()
+            [times[i].isoformat(), None if np.isnan(values[i]) else float(values[i])]
+            for i in range(values.size)
         ]
         series.append(
             {
@@ -110,14 +113,17 @@ def build_chart_options(
             and name in l1_sub
             and flag_name in l2_sub
         ):
-            flags = l2_sub[flag_name].to_pandas()
-            bad_index = flags[~flags.isin(GOOD_CODES)].index
-            if len(bad_index):
-                l1_values = l1_sub[name].to_pandas().reindex(bad_index)
+            flags = np.asarray(l2_sub[flag_name].to_numpy(), dtype=int)
+            bad = ~np.isin(flags, GOOD_CODES)
+            if bad.any():
+                l1_values = np.asarray(l1_sub[name].to_numpy(), dtype=float)
                 scatter = [
-                    [ts.isoformat(), None if pd.isna(value) else float(value)]
-                    for ts, value in l1_values.items()
-                    if pd.notna(value)
+                    [
+                        times[i].isoformat(),
+                        None if np.isnan(l1_values[i]) else float(l1_values[i]),
+                    ]
+                    for i in range(times.size)
+                    if bad[i] and not np.isnan(l1_values[i])
                 ]
                 if scatter:
                     series.append(
@@ -185,9 +191,9 @@ def summary_rows(
     for name in names:
         flag_name = f"{name}_QCFlag"
         if flag_name in sub:
-            flags = sub[flag_name].to_pandas()
-            n_records = len(flags)
-            n_flagged = int((~flags.isin(GOOD_CODES)).sum())
+            flags = np.asarray(sub[flag_name].to_numpy(), dtype=int)
+            n_records = flags.size
+            n_flagged = int((~np.isin(flags, GOOD_CODES)).sum())
         else:
             n_records = sub.sizes["time"]
             n_flagged = 0
