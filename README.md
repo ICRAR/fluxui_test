@@ -12,9 +12,10 @@ local-only: there is no login, git commit, review workflow or conflict warning.
 
 ```text
 gitclones/
-├── fluxcore/                 # dependency, installed editable
-├── site_configs/             # imchugh/site_configs clone (versioned)
-└── fluxui_test/             # this package: code only, no data
+├── fluxcore/                     # dependency, installed editable
+├── TERN-EP_flux_data_pipeline/   # TERN adapter/task runner (hosted mode only)
+├── site_configs/                 # imchugh/site_configs clone (versioned)
+└── fluxui_test/                  # this package: code only, no data
     ├── pyproject.toml
     ├── prepare_l2.py         # convenience wrapper around the provider
     ├── fluxui/
@@ -39,15 +40,36 @@ their own clone and are resolved separately from the data root.
 The UI talks only to `FluxProvider`. It does not import fluxcore processing
 functions or TERN pipeline code.
 
+### Standalone vs hosted
+
+This demo is the **standalone** mode. `LocalProvider` calls fluxcore's public
+API directly — `submit_run` runs L2 QC in a background thread inside the
+provider, not through the pipeline.
+
+`TERN-EP_flux_data_pipeline` is the TERN adapter and task runner (`run.py`
+plus registered tasks such as L1/L2 builds). It is **not** used by this demo.
+In a hosted deployment the pipeline would be the orchestration layer, and the
+only change would be a pipeline-backed `FluxProvider` implementation; the
+NiceGUI UI code would stay the same.
+
 ## Install
 
 From `fluxui_test`:
 
+ensure youre in a venv
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+```
+
+install dependencies
+```bash
 python -m pip install --upgrade pip
 python -m pip install -e ../fluxcore
+```
+
+install fluxui_demo
+```bash
 python -m pip install -e .
 ```
 
