@@ -141,6 +141,18 @@ python -m unittest discover -s tests
 
 Tests run against a fake provider and do not need real data.
 
+## Lint
+
+Install the development dependencies and run Ruff:
+
+```bash
+python -m pip install -e '.[dev]'
+ruff check .
+```
+
+GitHub Actions runs the same lint checks on pull requests and pushes to `main`.
+Existing lint findings are being addressed separately.
+
 ## Troubleshooting
 
 ### Port 8091 is already in use
