@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
+from .provider import annual_subset
+
 
 class FakeProvider:
     """Minimal FluxProvider implementation for unit tests."""
@@ -78,7 +80,7 @@ class FakeProvider:
         return ds
 
     def export_nc(self, site: str, level: str, year: int) -> bytes:
-        ds = self.open_dataset(site, level)
+        ds = annual_subset(self.open_dataset(site, level), site, level, year)
         buffer = io.BytesIO()
         ds.to_netcdf(buffer)
         return buffer.getvalue()

@@ -8,6 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pandas as pd
+import xarray as xr
+
 from fluxui.fake_provider import FakeProvider
 from fluxui.local_provider import LocalProvider
 
@@ -41,6 +44,67 @@ class TestFakeProvider(unittest.TestCase):
     def test_export_nc(self) -> None:
         data = self.provider.export_nc("TestSite", "L2", 2025)
         self.assertTrue(data.startswith(b"CDF"))
+
+
+class TestAnnualExport(unittest.TestCase):
+    def test_exports_only_requested_calendar_year(self) -> None:
+        times = pd.to_datetime(
+            [
+                "2023-12-31 23:30",
+                "2024-01-01 00:00",
+                "2024-02-29 12:00",
+                "2024-12-31 23:30",
+                "2025-01-01 00:00",
+                "2025-01-01 23:30",
+            ]
+        )
+        dataset = xr.Dataset(
+            {"value": ("time", range(len(times))), "station_height": 12.0},
+            coords={"time": times},
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            dataset.to_netcdf(processed / "TestSite_L2.nc")
+            fake = FakeProvider()
+            local = LocalProvider(data_root=root)
+            with mock.patch.object(fake, "open_dataset", return_value=dataset):
+                for provider in (local, fake):
+                    for year, expected in ((2024, times[1:4]), (2025, times[4:])):
+                        with self.subTest(provider=type(provider).__name__, year=year):
+                            output = root / "export.nc"
+                            output.write_bytes(
+                                provider.export_nc("TestSite", "L2", year)
+                            )
+                            with xr.open_dataset(output) as exported:
+                                self.assertEqual(
+                                    list(pd.to_datetime(exported.time.values)),
+                                    list(expected),
+                                )
+                                self.assertEqual(exported.station_height.dims, ())
+                                self.assertEqual(exported.station_height.item(), 12.0)
+
+    def test_next_year_only_raises_no_records(self) -> None:
+        dataset = xr.Dataset(
+            {"value": ("time", [1])},
+            coords={"time": pd.to_datetime(["2025-01-01 00:00"])},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            dataset.to_netcdf(processed / "TestSite_L2.nc")
+            fake = FakeProvider()
+            local = LocalProvider(data_root=root)
+            with mock.patch.object(fake, "open_dataset", return_value=dataset):
+                for provider in (local, fake):
+                    with self.subTest(provider=type(provider).__name__):
+                        with self.assertRaisesRegex(
+                            ValueError, "No L2 records for TestSite in 2024"
+                        ):
+                            provider.export_nc("TestSite", "L2", 2024)
 
 
 class TestYamlCommentPreservation(unittest.TestCase):
