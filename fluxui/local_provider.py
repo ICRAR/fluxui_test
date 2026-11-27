@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 import uuid
@@ -37,6 +38,7 @@ from fluxcore.orchestration.qc_pipeline import apply_qc
 from ruamel.yaml import YAML
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
+FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
 GOOD_CODES = (0, 10)
 
 
@@ -63,7 +65,9 @@ def _netcdf_safe(value: Any) -> Any:
     """Flatten nested list/dict metadata attributes for NetCDF writing."""
     if isinstance(value, dict):
         return json.dumps(value)
-    if isinstance(value, list) and any(isinstance(item, (list, dict)) for item in value):
+    if isinstance(value, list) and any(
+        isinstance(item, (list, dict)) for item in value
+    ):
         return json.dumps(value)
     return value
 
@@ -82,9 +86,7 @@ def export_netcdf(ds: xr.Dataset, output_path: Path) -> None:
             }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_name(
-        f"{output_path.stem}.tmp{output_path.suffix}"
-    )
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
     tmp_path.unlink(missing_ok=True)
     ds.to_netcdf(tmp_path)
     tmp_path.replace(output_path)
@@ -119,7 +121,7 @@ def variable_metadata(ds: xr.Dataset) -> list[dict[str, Any]]:
     """Describe each QC'd variable, including how many records it flags."""
     records = ds.sizes["time"]
     variables = []
-    for name in sorted(ds.data_vars):
+    for name in sorted(map(str, ds.data_vars)):
         if name.endswith("_QCFlag") or name == "crs":
             continue
         attrs = ds[name].attrs
@@ -153,7 +155,9 @@ class LocalProvider:
         config_root: str | Path | None = None,
     ) -> None:
         configured = data_root or os.environ.get("FLUXUI_DATA_ROOT")
-        self.data_root = Path(configured).expanduser().resolve() if configured else DEFAULT_DATA_ROOT
+        self.data_root = (
+            Path(configured).expanduser().resolve() if configured else DEFAULT_DATA_ROOT
+        )
         metadata_configured = metadata_root or os.environ.get("FLUXUI_METADATA_ROOT")
         self.metadata_root = (
             Path(metadata_configured).expanduser().resolve()
@@ -199,6 +203,28 @@ class LocalProvider:
 
     def _metadata_path(self, site: str) -> Path:
         return self.metadata_root / f"{site}.yml"
+
+    def ensure_metadata(self, site: str) -> Path:
+        """Return the site metadata path, seeding it from a bundled fixture.
+
+        A fresh install has no site metadata, so the bundled Calperum record is
+        copied into the metadata root on first use. Existing files are never
+        overwritten.
+        """
+        path = self._metadata_path(site)
+        if path.exists():
+            return path
+
+        fixture = FIXTURE_METADATA_DIR / f"{site}.yml"
+        if not fixture.exists():
+            raise FileNotFoundError(
+                f"Site metadata not found: {path}. "
+                f"No bundled fixture exists for {site!r}."
+            )
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(fixture, path)
+        return path
 
     def _raw_dir(self, site: str) -> Path:
         candidates = [
@@ -267,7 +293,9 @@ class LocalProvider:
         return result
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
-        target = self._working_l2_path(site) if draft else self._operational_l2_path(site)
+        target = (
+            self._working_l2_path(site) if draft else self._operational_l2_path(site)
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
 
         base = target if target.exists() else self._operational_l2_path(site)
@@ -316,14 +344,12 @@ class LocalProvider:
     # ------------------------------------------------------------------
     def _build_context(self, site: str) -> SiteContext:
         l1_config = self._l1_config_path(site)
-        metadata_path = self._metadata_path(site)
+        metadata_path = self.ensure_metadata(site)
         if not l1_config.exists():
             raise FileNotFoundError(f"L1 site config not found: {l1_config}")
-        if not metadata_path.exists():
-            raise FileNotFoundError(f"Site metadata not found: {metadata_path}")
 
         validated = validate_L1_config_structure(file=l1_config)
-        instrument_uris = {
+        instrument_uris: dict[str, str | None] = {
             name: f"urn:demo:instrument:{name.replace(' ', '_')}"
             for name in collect_instruments(l1_config)
         }
@@ -370,7 +396,9 @@ class LocalProvider:
             load_range_defaults(),
             l1,
         )
-        messages.append(f"Applying QC to {len(resolved.variables)} configured variables")
+        messages.append(
+            f"Applying QC to {len(resolved.variables)} configured variables"
+        )
 
         # apply_qc mutates the dataset; copy L1 so repeated runs stay clean.
         l2 = apply_qc(l1.copy(deep=True), resolved)
@@ -397,6 +425,7 @@ class LocalProvider:
 
     def prepare(self, site: str) -> None:
         """Synchronously build L1 and L2 from the operational L2 config."""
+        self.ensure_metadata(site)
         print(f"Building L1 for {site} from {self._raw_dir(site)} ...")
         self.ensure_l1(site)
         print(f"Applying L2 QC for {site} ...")

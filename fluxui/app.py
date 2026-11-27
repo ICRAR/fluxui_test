@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import xarray as xr
 from nicegui import ui
@@ -38,7 +39,7 @@ GOOD_CODES = (0, 10)
 def variable_metadata(ds: xr.Dataset) -> dict[str, dict[str, Any]]:
     """Describe each non-flag data variable from the dataset attributes."""
     meta: dict[str, dict[str, Any]] = {}
-    for name in ds.data_vars:
+    for name in map(str, ds.data_vars):
         if name.endswith("_QCFlag") or name == "crs":
             continue
         attrs = ds[name].attrs
@@ -73,6 +74,8 @@ def build_chart_options(
     l2_sub = l2.sel(time=slice(start_ts, end_ts))
     l1_sub = l1.sel(time=slice(start_ts, end_ts)) if l1 is not None else None
 
+    times = pd.DatetimeIndex(l2_sub["time"].to_numpy())
+
     series: list[dict] = []
     legend: list[str] = []
     finite_min: list[float] = []
@@ -81,14 +84,14 @@ def build_chart_options(
     for name in names:
         item = meta[name]
         label = f"{name} ({item['units']})"
-        values = l2_sub[name].to_pandas()
-        finite_values = values.dropna()
-        if len(finite_values):
+        values = np.asarray(l2_sub[name].to_numpy(), dtype=float)
+        finite_values = values[np.isfinite(values)]
+        if finite_values.size:
             finite_min.append(float(finite_values.min()))
             finite_max.append(float(finite_values.max()))
         data = [
-            [ts.isoformat(), None if pd.isna(value) else float(value)]
-            for ts, value in values.items()
+            [times[i].isoformat(), None if np.isnan(values[i]) else float(values[i])]
+            for i in range(values.size)
         ]
         series.append(
             {
@@ -110,14 +113,17 @@ def build_chart_options(
             and name in l1_sub
             and flag_name in l2_sub
         ):
-            flags = l2_sub[flag_name].to_pandas()
-            bad_index = flags[~flags.isin(GOOD_CODES)].index
-            if len(bad_index):
-                l1_values = l1_sub[name].to_pandas().reindex(bad_index)
+            flags = np.asarray(l2_sub[flag_name].to_numpy(), dtype=int)
+            bad = ~np.isin(flags, GOOD_CODES)
+            if bad.any():
+                l1_values = np.asarray(l1_sub[name].to_numpy(), dtype=float)
                 scatter = [
-                    [ts.isoformat(), None if pd.isna(value) else float(value)]
-                    for ts, value in l1_values.items()
-                    if pd.notna(value)
+                    [
+                        times[i].isoformat(),
+                        None if np.isnan(l1_values[i]) else float(l1_values[i]),
+                    ]
+                    for i in range(times.size)
+                    if bad[i] and not np.isnan(l1_values[i])
                 ]
                 if scatter:
                     series.append(
@@ -185,9 +191,9 @@ def summary_rows(
     for name in names:
         flag_name = f"{name}_QCFlag"
         if flag_name in sub:
-            flags = sub[flag_name].to_pandas()
-            n_records = len(flags)
-            n_flagged = int((~flags.isin(GOOD_CODES)).sum())
+            flags = np.asarray(sub[flag_name].to_numpy(), dtype=int)
+            n_records = flags.size
+            n_flagged = int((~np.isin(flags, GOOD_CODES)).sum())
         else:
             n_records = sub.sizes["time"]
             n_flagged = 0
@@ -196,7 +202,9 @@ def summary_rows(
                 "variable": name,
                 "records": n_records,
                 "flagged": n_flagged,
-                "flagged_pct": f"{100 * n_flagged / n_records:.1f}%" if n_records else "0%",
+                "flagged_pct": f"{100 * n_flagged / n_records:.1f}%"
+                if n_records
+                else "0%",
             }
         )
     return rows
@@ -237,10 +245,14 @@ def run(provider: FluxProvider, port: int = 8091) -> None:
         times = pd.to_datetime(l2["time"].values)
         min_date = times.min().date().isoformat()
         max_date = times.max().date().isoformat()
-        default_start = max(
-            (times.max() - pd.Timedelta(days=365)).to_pydatetime(),
-            times.min().to_pydatetime(),
-        ).date().isoformat()
+        default_start = (
+            max(
+                (times.max() - pd.Timedelta(days=365)).to_pydatetime(),
+                times.min().to_pydatetime(),
+            )
+            .date()
+            .isoformat()
+        )
         default_vars = [
             name
             for name in ("Fco2", "Fe", "Fh", "Ta_2m", "RH_2m", "CO2c_IRGA_Av")
@@ -305,14 +317,17 @@ def run(provider: FluxProvider, port: int = 8091) -> None:
 
                 ui.label(
                     "Flag codes: "
-                    + ", ".join(f"{code}={label}" for code, label in FLAG_MEANINGS.items())
+                    + ", ".join(
+                        f"{code}={label}" for code, label in FLAG_MEANINGS.items()
+                    )
                 ).classes("text-xs text-gray-500")
 
             with ui.card().classes("flex-1 min-w-0"):
                 plot_area = ui.column().classes("w-full")
                 ui.label(
-                    "Line series show L2 values (QC-flagged records are masked to NaN). "
-                    "Red points, when enabled, show the pre-QC L1 values that L2 rejected."
+                    "Line series show L2 values (QC-flagged records are masked to "
+                    "NaN). Red points, when enabled, show the pre-QC L1 values that "
+                    "L2 rejected."
                 ).classes("text-xs text-gray-500")
 
         def refresh() -> None:
@@ -326,7 +341,9 @@ def run(provider: FluxProvider, port: int = 8091) -> None:
                 ui.notify("Select both start and end dates", type="warning")
                 return
             if start > end:
-                ui.notify("Start date must be on or before the end date", type="warning")
+                ui.notify(
+                    "Start date must be on or before the end date", type="warning"
+                )
                 return
 
             options = build_chart_options(

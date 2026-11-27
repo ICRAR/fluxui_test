@@ -23,7 +23,9 @@ gitclones/
     │   ├── __main__.py       # console entry point
     │   ├── app.py            # UI only
     │   ├── provider.py       # FluxProvider Protocol
-    │   └── local_provider.py # fluxcore-backed local provider
+    │   ├── local_provider.py # fluxcore-backed local provider
+    │   └── fixtures/
+    │       └── Calperum.yml  # bundled site metadata, copied on first use
     └── tests/
 
 ~/fluxui-data/              # runtime data root: never committed
@@ -93,15 +95,16 @@ export FLUXUI_DATA_ROOT=/Users/00103708/fluxui-data
 export FLUXUI_CONFIG_ROOT=/Users/00103708/gitclones/site_configs
 ```
 
-The data root must contain:
+The data root must contain the raw inputs:
 
 ```text
 fluxui-data/
 ├── calperum/Calperum_EC_TERNflux.dat
-├── calperum/Calperum_soil_slow_soil2.dat
-├── processed/
-└── site_metadata/Calperum.yml
+└── calperum/Calperum_soil_slow_soil2.dat
 ```
+
+`processed/`, `working/` and `site_metadata/` are created automatically when
+first needed — they do not have to exist beforehand.
 
 The config root must contain:
 
@@ -110,7 +113,16 @@ site_configs/operational/Calperum.yml
 site_configs/operational/L2/Calperum.yml
 ```
 
+The Calperum metadata file is **seeded automatically**: on first use the
+provider copies the bundled fixture `fluxui/fixtures/Calperum.yml` into
+`$FLUXUI_METADATA_ROOT/Calperum.yml` when the file is absent. Existing files
+are never overwritten. Only Calperum has a bundled fixture; for any other
+site, supply `$FLUXUI_METADATA_ROOT/<Site>.yml` yourself.
+
 ## Prepare the L2 data
+
+These steps are here for demo purposes only, as the data must be prepared
+before the UI can display it.
 
 ```bash
 python prepare_l2.py
@@ -168,6 +180,17 @@ python -m unittest discover -s tests
 The tests cover the fake and local providers without requiring real data.
 GitHub Actions runs them on pull requests and pushes to any branch, using the
 latest `fluxcore` `main` branch.
+
+## Lint
+
+Install the development dependencies and run Ruff:
+
+```bash
+python -m pip install -e '.[dev]'
+ruff check .
+```
+
+GitHub Actions runs the same lint checks on pull requests and pushes to any branch.
 
 ## Troubleshooting
 

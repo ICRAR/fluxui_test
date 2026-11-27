@@ -16,9 +16,20 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["scipy"]
+dev = ["ruff==0.17.6"]
 
 [project.scripts]
 fluxui = "fluxui.__main__:main"
 
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["fluxui.egg-info", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
 [tool.setuptools]
 packages = ["fluxui"]
+
+[tool.setuptools.package-data]
+fluxui = ["fixtures/*.yml"]

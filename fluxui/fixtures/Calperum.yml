@@ -1,0 +1,15 @@
+site_name: Calperum
+id: https://w3id.org/tern/resources/944be073-1ac3-4b3f-affb-080c7c08af5e
+fluxnet_id: AU-Cpr
+date_commissioned: '2010-07-01'
+latitude: -34.0027
+longitude: 140.5877
+elevation: 60.0
+time_step: 30
+freq_hz: 10
+canopy_height: 3.0
+soil: Reddish brown, yellowish red, loamy sand, free grain structure; low organic matter, loose consistence; pH 6
+tower_height: 20.0
+vegetation: Mallee
+time_zone: Australia/Adelaide
+UTC_offset: 9.5
