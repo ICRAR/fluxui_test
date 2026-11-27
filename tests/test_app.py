@@ -12,6 +12,7 @@ from fluxui.app import build_chart_options, variable_metadata
 class TestChartAxisLimits(unittest.TestCase):
     def setUp(self) -> None:
         time = pd.date_range("2025-01-01", periods=7, freq="30min")
+        # Codes 0 and 10 are usable; code 2 marks rejected L2 records.
         self.l2 = xr.Dataset(
             {
                 "Fco2": ("time", [1.0, 2.0, np.nan, np.nan, np.nan, np.nan, np.nan]),
@@ -19,6 +20,7 @@ class TestChartAxisLimits(unittest.TestCase):
             },
             coords={"time": time},
         )
+        # Large usable L1 values must not affect the rejected-value overlay.
         self.l1 = xr.Dataset(
             {
                 "Fco2": (
@@ -41,13 +43,16 @@ class TestChartAxisLimits(unittest.TestCase):
         )
 
     def test_limits_without_overlay_use_only_l2(self) -> None:
+        # Hidden L1 values must not affect the axis.
         options = self.chart(False, self.l1)
         self.assertAlmostEqual(options["yAxis"]["min"], 0.95)
         self.assertAlmostEqual(options["yAxis"]["max"], 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_limits_include_only_finite_flagged_overlay_values(self) -> None:
+        # Only finite, rejected L1 values expand the axis and appear as points.
         options = self.chart(True, self.l1)
+        # The visible range [-50, 100] receives 5% padding on each side.
         self.assertAlmostEqual(options["yAxis"]["min"], -57.5)
         self.assertAlmostEqual(options["yAxis"]["max"], 107.5)
         self.assertEqual(
@@ -56,12 +61,14 @@ class TestChartAxisLimits(unittest.TestCase):
         )
 
     def test_missing_l1_keeps_l2_limits(self) -> None:
+        # The overlay remains optional when no L1 dataset is available.
         options = self.chart(True, None)
         self.assertAlmostEqual(options["yAxis"]["min"], 0.95)
         self.assertAlmostEqual(options["yAxis"]["max"], 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_no_finite_flagged_values_keeps_l2_limits(self) -> None:
+        # Missing and infinite rejected values produce no points or axis changes.
         self.l1["Fco2"][2:4] = np.nan
         options = self.chart(True, self.l1)
         self.assertAlmostEqual(options["yAxis"]["min"], 0.95)
@@ -69,10 +76,50 @@ class TestChartAxisLimits(unittest.TestCase):
         self.assertEqual(len(options["series"]), 1)
 
     def test_limits_when_only_flagged_values_are_finite(self) -> None:
+        # Flagged L1 values can set the axis even when L2 has no finite values.
         self.l2["Fco2"][:] = np.nan
         options = self.chart(True, self.l1)
         self.assertAlmostEqual(options["yAxis"]["min"], -57.5)
         self.assertAlmostEqual(options["yAxis"]["max"], 107.5)
+
+    def test_extra_l1_timestamp_is_ignored(self) -> None:
+        # An unmatched extreme value must not expand the axis.
+        extra = xr.Dataset(
+            {"Fco2": ("time", [10000.0])},
+            coords={"time": pd.to_datetime(["2025-01-01 03:30"])},
+        )
+        options = self.chart(True, xr.concat([self.l1, extra], dim="time"))
+        self.assertEqual(
+            options["series"][1]["data"],
+            [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
+        )
+        self.assertAlmostEqual(options["yAxis"]["min"], -57.5)
+        self.assertAlmostEqual(options["yAxis"]["max"], 107.5)
+
+    def test_missing_l1_timestamp_is_not_plotted(self) -> None:
+        # A missing L1 timestamp must not plot or shift another value into its place.
+        l1 = self.l1.isel(time=[0, 1, 3, 4, 5, 6])
+        options = self.chart(True, l1)
+        self.assertEqual(
+            options["series"][1]["data"], [["2025-01-01T01:30:00", -50.0]]
+        )
+        self.assertAlmostEqual(options["yAxis"]["min"], -52.6)
+        self.assertAlmostEqual(options["yAxis"]["max"], 4.6)
+
+    def test_shifted_l1_timestamps_are_matched_by_time(self) -> None:
+        # Equal array lengths must not be mistaken for matching timestamps.
+        shifted = self.l1.assign_coords(time=self.l1.time + np.timedelta64(30, "m"))
+        options = self.chart(True, shifted)
+        self.assertEqual(
+            options["series"][1]["data"],
+            [
+                ["2025-01-01T01:00:00", -1000.0],
+                ["2025-01-01T01:30:00", 100.0],
+                ["2025-01-01T02:00:00", -50.0],
+            ],
+        )
+        self.assertAlmostEqual(options["yAxis"]["min"], -1055.0)
+        self.assertAlmostEqual(options["yAxis"]["max"], 155.0)
 
 
 if __name__ == "__main__":
