@@ -14,8 +14,18 @@ dependencies = [
     "ruamel.yaml>=0.18",
 ]
 
+[project.optional-dependencies]
+dev = ["ruff==0.17.6"]
+
 [project.scripts]
 fluxui = "fluxui.__main__:main"
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = ["fluxui.egg-info", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
 
 [tool.setuptools]
 packages = ["fluxui"]
