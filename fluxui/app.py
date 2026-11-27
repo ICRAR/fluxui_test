@@ -117,15 +117,18 @@ def build_chart_options(
             bad = ~np.isin(flags, GOOD_CODES)
             if bad.any():
                 l1_values = np.asarray(l1_sub[name].to_numpy(), dtype=float)
+                # Non-finite values cannot be plotted or used for axis limits.
+                visible = bad & np.isfinite(l1_values)
+                flagged_values = l1_values[visible]
                 scatter = [
-                    [
-                        times[i].isoformat(),
-                        None if np.isnan(l1_values[i]) else float(l1_values[i]),
-                    ]
+                    [times[i].isoformat(), float(l1_values[i])]
                     for i in range(times.size)
-                    if bad[i] and not np.isnan(l1_values[i])
+                    if visible[i]
                 ]
                 if scatter:
+                    # Expand the L2 limits only for points shown in the overlay.
+                    finite_min.append(float(flagged_values.min()))
+                    finite_max.append(float(flagged_values.max()))
                     series.append(
                         {
                             "name": f"{name} (QC-flagged)",
