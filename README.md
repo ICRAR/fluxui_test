@@ -169,11 +169,17 @@ structure are already in place for them.
 
 ## Tests
 
+After installing `fluxcore` as described above, install the test dependencies
+and run the tests:
+
 ```bash
+python -m pip install -e '.[test]'
 python -m unittest discover -s tests
 ```
 
-Tests run against a fake provider and do not need real data.
+The tests cover the fake and local providers without requiring real data.
+GitHub Actions runs them on pull requests and pushes to any branch, using the
+latest `fluxcore` `main` branch.
 
 ## Lint
 

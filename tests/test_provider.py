@@ -151,11 +151,15 @@ class TestBundledMetadata(unittest.TestCase):
             metadata_dir = root / "site_metadata"
             metadata_dir.mkdir()
             existing = metadata_dir / "Calperum.yml"
-            existing.write_text("site_name: Calperum\nlatitude: 1.0\n", encoding="utf-8")
+            existing.write_text(
+                "site_name: Calperum\nlatitude: 1.0\n", encoding="utf-8"
+            )
 
             provider = LocalProvider(data_root=root, metadata_root=metadata_dir)
             path = provider.ensure_metadata("Calperum")
-            self.assertEqual(path.read_text(encoding="utf-8"), existing.read_text(encoding="utf-8"))
+            self.assertEqual(
+                path.read_text(encoding="utf-8"), existing.read_text(encoding="utf-8")
+            )
 
     def test_unknown_site_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

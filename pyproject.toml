@@ -15,6 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+test = ["scipy"]
 dev = ["ruff==0.17.6"]
 
 [project.scripts]
