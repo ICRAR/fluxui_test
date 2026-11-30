@@ -24,6 +24,10 @@ class TestRangeEditorSelection(unittest.TestCase):
             ["Fco2", "Fe"],
         )
         self.assertEqual(selected_range_check_variables([], resolved, applied), [])
+        self.assertEqual(
+            selected_range_check_variables("Fco2", resolved, applied), ["Fco2"]
+        )
+        self.assertEqual(selected_range_check_variables(None, resolved, applied), [])
 
     def test_draft_changes_include_hidden_variable_edits(self) -> None:
         drafts = {

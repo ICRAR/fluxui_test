@@ -90,17 +90,20 @@ def update_range_overrides(
 
 
 def selected_range_check_variables(
-    selected: list[str],
+    selected: str | list[str] | None,
     resolved_config: dict[str, dict[str, Any]],
     applied_ranges: dict[str, dict[str, Any]] | None,
 ) -> list[str]:
+    selected_variables = (
+        [selected] if isinstance(selected, str) else selected or []
+    )
     configured = {
         variable
         for variable, config in resolved_config.items()
         if config.get("fields", {}).get("range_check") is not None
     }
     available = configured | set(applied_ranges or {})
-    return sorted(set(selected) & available)
+    return sorted(set(selected_variables) & available)
 
 
 def range_draft_changes(
@@ -403,7 +406,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         applied_ranges = provider.applied_range_checks(site)
         range_drafts: dict[str, dict[str, Any]] = {}
 
-        def render_range_editor(selected: list[str]) -> None:
+        def render_range_editor(selected: str | list[str] | None) -> None:
             range_editor.clear()
             if applied_ranges is None:
                 applied_status.set_text(
