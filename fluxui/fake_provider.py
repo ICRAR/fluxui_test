@@ -16,6 +16,7 @@ class FakeProvider:
     def __init__(self) -> None:
         self.config: dict[str, Any] = {}
         self.jobs: dict[str, dict[str, Any]] = {}
+        self._applied_ranges: dict[str, dict[str, Any]] | None = None
 
     def list_sites(self) -> list[str]:
         return ["TestSite"]
@@ -24,16 +25,24 @@ class FakeProvider:
         return dict(self.config)
 
     def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
+        default_range = {"lower": -2.0, "upper": 30.0}
+        site_range = self.config.get("Fco2", {}).get("range_check")
         return {
             "Fco2": {
                 "fields": {
                     "range_check": {
-                        "value": {"lower": -2.0, "upper": 30.0},
-                        "source": "site",
+                        "value": site_range or default_range,
+                        "source": "site" if site_range else "default",
+                        "default_value": default_range,
                     }
                 }
             }
         }
+
+    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+        if self._applied_ranges is None:
+            return None
+        return {name: dict(spec) for name, spec in self._applied_ranges.items()}
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         self.config = dict(cfg)
@@ -48,6 +57,17 @@ class FakeProvider:
             "mode": mode,
             "status": "done",
             "error": None,
+        }
+        range_check = self.config.get("Fco2", {}).get(
+            "range_check", {"lower": -2.0, "upper": 30.0}
+        )
+        self._applied_ranges = {
+            "Fco2": {
+                **range_check,
+                "source": "site"
+                if "range_check" in self.config.get("Fco2", {})
+                else "default",
+            }
         }
         return job_id
 

@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+from fluxcore.services.metadata.qc_config_schema import (
+    RangeCheckSpec,
+    SiteQCConfig,
+    VariableQCSpec,
+)
 
 from fluxui.fake_provider import FakeProvider
 from fluxui.local_provider import LocalProvider
@@ -24,6 +34,11 @@ class TestFakeProvider(unittest.TestCase):
         revision = self.provider.save_l2_config("TestSite", cfg, draft=True)
         self.assertEqual(revision, "TestSite:revision-1")
         self.assertEqual(self.provider.load_l2_config("TestSite"), cfg)
+        range_check = self.provider.resolved_l2_config("TestSite")["Fco2"]["fields"][
+            "range_check"
+        ]
+        self.assertEqual(range_check["source"], "site")
+        self.assertEqual(range_check["value"], cfg["Fco2"]["range_check"])
 
     def test_submit_and_status(self) -> None:
         job_id = self.provider.submit_run("TestSite", "L2", "build")
@@ -31,6 +46,10 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(status["status"], "done")
         self.assertEqual(status["level"], "L2")
         self.assertEqual(self.provider.job_log(job_id), ["fake run complete"])
+        self.assertEqual(
+            self.provider.applied_range_checks("TestSite"),
+            {"Fco2": {"lower": -2.0, "upper": 30.0, "source": "default"}},
+        )
 
     def test_open_dataset(self) -> None:
         ds = self.provider.open_dataset("TestSite", "L2")
@@ -50,7 +69,9 @@ class TestYamlCommentPreservation(unittest.TestCase):
             config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
             config.parent.mkdir(parents=True)
             config.write_text(
-                "# header comment\n# second header line\n",
+                "# header comment\n# second header line\n"
+                "site: TestSite\n"
+                "variables: {}\n",
                 encoding="utf-8",
             )
 
@@ -61,7 +82,12 @@ class TestYamlCommentPreservation(unittest.TestCase):
             )
             provider.save_l2_config(
                 "TestSite",
-                {"Fco2": {"range_check": {"lower": -1.0, "upper": 25.0}}},
+                {
+                    "Fco2": {
+                        "range_check": {"lower": -1.0, "upper": 25.0},
+                        "dependency_check": ["Ta_2m"],
+                    }
+                },
                 draft=False,
             )
 
@@ -69,6 +95,8 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertIn("# header comment", text)
             self.assertIn("# second header line", text)
             self.assertIn("lower: -1.0", text)
+            self.assertIn("site: TestSite", text)
+            self.assertIn("variables:", text)
 
     def test_save_preserves_comments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -77,11 +105,15 @@ class TestYamlCommentPreservation(unittest.TestCase):
             config.parent.mkdir(parents=True)
             config.write_text(
                 "# keep me\n"
-                "Fco2:\n"
-                "  # range comment\n"
-                "  range_check:\n"
-                "    lower: -2.0\n"
-                "    upper: 30.0\n",
+                "site: TestSite\n"
+                "paths: {}\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    # range comment\n"
+                "    range_check:\n"
+                "      lower: -2.0\n"
+                "      upper: 30.0\n"
+                "    dependency_check: [Ta_2m]\n",
                 encoding="utf-8",
             )
 
@@ -92,15 +124,153 @@ class TestYamlCommentPreservation(unittest.TestCase):
             )
             provider.save_l2_config(
                 "TestSite",
-                {"Fco2": {"range_check": {"lower": -1.0, "upper": 25.0}}},
+                {
+                    "Fco2": {
+                        "range_check": {"lower": -1.0, "upper": 25.0},
+                        "dependency_check": ["Ta_2m"],
+                    }
+                },
                 draft=False,
             )
 
             text = config.read_text(encoding="utf-8")
             self.assertIn("# keep me", text)
             self.assertIn("# range comment", text)
+            self.assertIn("site: TestSite", text)
+            self.assertIn("paths: {}", text)
+            self.assertIn("dependency_check:", text)
+            self.assertIn("- Ta_2m", text)
             self.assertIn("lower: -1.0", text)
             self.assertIn("upper: 25.0", text)
+
+    def test_saving_empty_config_preserves_site_document_shape(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(data_root=root)
+            provider.save_l2_config("TestSite", {}, draft=False)
+
+            path = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            from ruamel.yaml import YAML
+
+            with path.open(encoding="utf-8") as fh:
+                document = YAML(typ="safe").load(fh)
+            self.assertEqual(document, {"site": "TestSite", "variables": {}})
+
+    def test_load_l2_config_returns_nested_variable_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    range_check: {lower: -1.0, upper: 25.0}\n",
+                encoding="utf-8",
+            )
+
+            provider = LocalProvider(data_root=root)
+            self.assertEqual(
+                provider.load_l2_config("TestSite"),
+                {"Fco2": {"range_check": {"lower": -1.0, "upper": 25.0}}},
+            )
+
+    def test_resolved_config_marks_nested_site_override_as_site_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    range_check: {lower: -1.0, upper: 25.0}\n",
+                encoding="utf-8",
+            )
+            dataset = xr.Dataset(
+                {
+                    "Fco2": ("time", np.array([1.0])),
+                    "Fe": ("time", np.array([2.0])),
+                },
+                coords={"time": pd.date_range("2025-01-01", periods=1)},
+            )
+            provider = LocalProvider(data_root=root)
+            with mock.patch.object(provider, "ensure_l1", return_value=dataset):
+                resolved = provider.resolved_l2_config("TestSite")
+
+            field = resolved["Fco2"]["fields"]["range_check"]
+            self.assertEqual(field["source"], "site")
+            self.assertEqual(field["value"], {"lower": -1.0, "upper": 25.0})
+            self.assertNotEqual(
+                field["default_value"], {"lower": -1.0, "upper": 25.0}
+            )
+
+    def test_resolved_config_reports_fluxcore_default_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dataset = xr.Dataset(
+                {"Fco2": ("time", np.array([1.0]))},
+                coords={"time": pd.date_range("2025-01-01", periods=1)},
+            )
+            provider = LocalProvider(data_root=root)
+            with mock.patch.object(provider, "ensure_l1", return_value=dataset):
+                resolved = provider.resolved_l2_config("TestSite")
+
+            field = resolved["Fco2"]["fields"]["range_check"]
+            self.assertEqual(field["source"], "default")
+            self.assertEqual(field["value"], {"lower": -50.0, "upper": 50.0})
+            self.assertEqual(field["default_value"], field["value"])
+
+    def test_applied_range_checks_are_recorded_and_readable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(data_root=root)
+            dataset = xr.Dataset(
+                {
+                    "Fco2": ("time", np.array([1.0])),
+                    "Fe": ("time", np.array([2.0])),
+                },
+                coords={"time": pd.date_range("2025-01-01", periods=1)},
+                attrs={"processing_level": "L2", "time_step": 30},
+            )
+            qc = SiteQCConfig(
+                site_name="TestSite",
+                variables={
+                    "Fco2": VariableQCSpec(
+                        range_check=RangeCheckSpec(lower=-1.0, upper=25.0)
+                    )
+                },
+            )
+            resolved = SiteQCConfig(
+                site_name="TestSite",
+                variables={
+                    "Fco2": VariableQCSpec(
+                        range_check=RangeCheckSpec(lower=-1.0, upper=25.0)
+                    ),
+                    "Fe": VariableQCSpec(
+                        range_check=RangeCheckSpec(lower=-100.0, upper=600.0)
+                    ),
+                },
+            )
+
+            provider._write_variable_metadata("TestSite", dataset, qc, resolved)
+
+            expected = {
+                "Fco2": {"lower": -1.0, "upper": 25.0, "source": "site"},
+                "Fe": {"lower": -100.0, "upper": 600.0, "source": "default"},
+            }
+            self.assertEqual(provider.applied_range_checks("TestSite"), expected)
+            metadata = json.loads(
+                (root / "processed" / "TestSite_L2_variables.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(metadata["range_checks"], expected)
+
+    def test_applied_range_checks_are_unknown_without_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = LocalProvider(data_root=tmp)
+            self.assertIsNone(provider.applied_range_checks("TestSite"))
 
 
 class TestLocalProviderRoots(unittest.TestCase):

@@ -27,6 +27,10 @@ class FluxProvider(Protocol):
         """Return effective checks per variable, tagged by source."""
         ...
 
+    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+        """Return the checks recorded for the built L2 dataset, if available."""
+        ...
+
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         """Save L2 QC config; return a revision id."""
         ...
