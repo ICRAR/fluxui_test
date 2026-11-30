@@ -65,7 +65,9 @@ def _netcdf_safe(value: Any) -> Any:
     """Flatten nested list/dict metadata attributes for NetCDF writing."""
     if isinstance(value, dict):
         return json.dumps(value)
-    if isinstance(value, list) and any(isinstance(item, (list, dict)) for item in value):
+    if isinstance(value, list) and any(
+        isinstance(item, (list, dict)) for item in value
+    ):
         return json.dumps(value)
     return value
 
@@ -84,9 +86,7 @@ def export_netcdf(ds: xr.Dataset, output_path: Path) -> None:
             }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_name(
-        f"{output_path.stem}.tmp{output_path.suffix}"
-    )
+    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
     tmp_path.unlink(missing_ok=True)
     ds.to_netcdf(tmp_path)
     tmp_path.replace(output_path)
@@ -155,7 +155,9 @@ class LocalProvider:
         config_root: str | Path | None = None,
     ) -> None:
         configured = data_root or os.environ.get("FLUXUI_DATA_ROOT")
-        self.data_root = Path(configured).expanduser().resolve() if configured else DEFAULT_DATA_ROOT
+        self.data_root = (
+            Path(configured).expanduser().resolve() if configured else DEFAULT_DATA_ROOT
+        )
         metadata_configured = metadata_root or os.environ.get("FLUXUI_METADATA_ROOT")
         self.metadata_root = (
             Path(metadata_configured).expanduser().resolve()
@@ -291,7 +293,9 @@ class LocalProvider:
         return result
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
-        target = self._working_l2_path(site) if draft else self._operational_l2_path(site)
+        target = (
+            self._working_l2_path(site) if draft else self._operational_l2_path(site)
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
 
         base = target if target.exists() else self._operational_l2_path(site)
@@ -392,7 +396,9 @@ class LocalProvider:
             load_range_defaults(),
             l1,
         )
-        messages.append(f"Applying QC to {len(resolved.variables)} configured variables")
+        messages.append(
+            f"Applying QC to {len(resolved.variables)} configured variables"
+        )
 
         # apply_qc mutates the dataset; copy L1 so repeated runs stay clean.
         l2 = apply_qc(l1.copy(deep=True), resolved)

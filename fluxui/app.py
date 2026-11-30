@@ -202,7 +202,9 @@ def summary_rows(
                 "variable": name,
                 "records": n_records,
                 "flagged": n_flagged,
-                "flagged_pct": f"{100 * n_flagged / n_records:.1f}%" if n_records else "0%",
+                "flagged_pct": f"{100 * n_flagged / n_records:.1f}%"
+                if n_records
+                else "0%",
             }
         )
     return rows
@@ -243,10 +245,14 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         times = pd.to_datetime(l2["time"].values)
         min_date = times.min().date().isoformat()
         max_date = times.max().date().isoformat()
-        default_start = max(
-            (times.max() - pd.Timedelta(days=365)).to_pydatetime(),
-            times.min().to_pydatetime(),
-        ).date().isoformat()
+        default_start = (
+            max(
+                (times.max() - pd.Timedelta(days=365)).to_pydatetime(),
+                times.min().to_pydatetime(),
+            )
+            .date()
+            .isoformat()
+        )
         default_var = "Fco2" if "Fco2" in meta else next(iter(variable_options(meta)))
         time_step = int(l2.attrs.get("time_step", 30))
         level = l2.attrs.get("processing_level", "L2")
@@ -306,14 +312,17 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
                 ui.label(
                     "Flag codes: "
-                    + ", ".join(f"{code}={label}" for code, label in FLAG_MEANINGS.items())
+                    + ", ".join(
+                        f"{code}={label}" for code, label in FLAG_MEANINGS.items()
+                    )
                 ).classes("text-xs text-gray-500")
 
             with ui.card().classes("flex-1 min-w-0"):
                 plot_area = ui.column().classes("w-full")
                 ui.label(
-                    "Line series show L2 values (QC-flagged records are masked to NaN). "
-                    "Red points, when enabled, show the pre-QC L1 values that L2 rejected."
+                    "Line series show L2 values (QC-flagged records are masked to "
+                    "NaN). Red points, when enabled, show the pre-QC L1 values that "
+                    "L2 rejected."
                 ).classes("text-xs text-gray-500")
 
         def refresh() -> None:
@@ -327,7 +336,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 ui.notify("Select both start and end dates", type="warning")
                 return
             if start > end:
-                ui.notify("Start date must be on or before the end date", type="warning")
+                ui.notify(
+                    "Start date must be on or before the end date", type="warning"
+                )
                 return
 
             options = build_chart_options(

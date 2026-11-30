@@ -50,14 +50,15 @@ class TestYamlCommentPreservation(unittest.TestCase):
             config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
             config.parent.mkdir(parents=True)
             config.write_text(
-                "# header comment\n"
-                "# second header line\n",
+                "# header comment\n# second header line\n",
                 encoding="utf-8",
             )
 
             from fluxui.local_provider import LocalProvider
 
-            provider = LocalProvider(data_root=root, metadata_root=root / "site_metadata")
+            provider = LocalProvider(
+                data_root=root, metadata_root=root / "site_metadata"
+            )
             provider.save_l2_config(
                 "TestSite",
                 {"Fco2": {"range_check": {"lower": -1.0, "upper": 25.0}}},
@@ -86,7 +87,9 @@ class TestYamlCommentPreservation(unittest.TestCase):
 
             from fluxui.local_provider import LocalProvider
 
-            provider = LocalProvider(data_root=root, metadata_root=root / "site_metadata")
+            provider = LocalProvider(
+                data_root=root, metadata_root=root / "site_metadata"
+            )
             provider.save_l2_config(
                 "TestSite",
                 {"Fco2": {"range_check": {"lower": -1.0, "upper": 25.0}}},
@@ -102,7 +105,10 @@ class TestYamlCommentPreservation(unittest.TestCase):
 
 class TestLocalProviderRoots(unittest.TestCase):
     def test_roots_default_below_data_root(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {}, clear=True):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(os.environ, {}, clear=True),
+        ):
             root = Path(tmp).resolve()
             provider = LocalProvider(data_root=root)
             self.assertEqual(provider.config_root, root / "site_configs")
@@ -145,11 +151,15 @@ class TestBundledMetadata(unittest.TestCase):
             metadata_dir = root / "site_metadata"
             metadata_dir.mkdir()
             existing = metadata_dir / "Calperum.yml"
-            existing.write_text("site_name: Calperum\nlatitude: 1.0\n", encoding="utf-8")
+            existing.write_text(
+                "site_name: Calperum\nlatitude: 1.0\n", encoding="utf-8"
+            )
 
             provider = LocalProvider(data_root=root, metadata_root=metadata_dir)
             path = provider.ensure_metadata("Calperum")
-            self.assertEqual(path.read_text(encoding="utf-8"), existing.read_text(encoding="utf-8"))
+            self.assertEqual(
+                path.read_text(encoding="utf-8"), existing.read_text(encoding="utf-8")
+            )
 
     def test_unknown_site_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
