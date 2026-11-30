@@ -210,7 +210,7 @@ def summary_rows(
     return rows
 
 
-def run(provider: FluxProvider, port: int = 8091) -> None:
+def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> None:
     """Build the NiceGUI page and start the server."""
 
     @ui.page("/")
@@ -253,11 +253,7 @@ def run(provider: FluxProvider, port: int = 8091) -> None:
             .date()
             .isoformat()
         )
-        default_vars = [
-            name
-            for name in ("Fco2", "Fe", "Fh", "Ta_2m", "RH_2m", "CO2c_IRGA_Av")
-            if name in meta
-        ]
+        default_var = "Fco2" if "Fco2" in meta else next(iter(variable_options(meta)))
         time_step = int(l2.attrs.get("time_step", 30))
         level = l2.attrs.get("processing_level", "L2")
 
@@ -275,9 +271,8 @@ def run(provider: FluxProvider, port: int = 8091) -> None:
                 ui.label("Controls").classes("text-lg font-semibold")
                 var_select = ui.select(
                     options=variable_options(meta),
-                    value=default_vars,
-                    multiple=True,
-                    label="Variables",
+                    value=default_var,
+                    label="Variable",
                 ).classes("w-full")
                 ui.label("Date range").classes("text-sm text-gray-500")
                 with ui.row().classes("w-full no-wrap gap-2"):
@@ -331,11 +326,11 @@ def run(provider: FluxProvider, port: int = 8091) -> None:
                 ).classes("text-xs text-gray-500")
 
         def refresh() -> None:
-            names = var_select.value or []
+            variable = var_select.value
             start = start_date.value
             end = end_date.value
-            if not names:
-                ui.notify("Select at least one variable", type="warning")
+            if not variable:
+                ui.notify("Select a variable", type="warning")
                 return
             if not start or not end:
                 ui.notify("Select both start and end dates", type="warning")
@@ -347,16 +342,16 @@ def run(provider: FluxProvider, port: int = 8091) -> None:
                 return
 
             options = build_chart_options(
-                l2, l1, meta, names, start, end, bool(show_flagged.value)
+                l2, l1, meta, [variable], start, end, bool(show_flagged.value)
             )
             plot_area.clear()
             with plot_area:
                 ui.echart(options).classes("w-full").style("height: 62vh")
 
-            summary_table.rows = summary_rows(l2, names, start, end)
+            summary_table.rows = summary_rows(l2, [variable], start, end)
             summary_table.update()
 
         update_button.on_click(refresh)
         refresh()
 
-    ui.run(port=port, reload=False, show=False, title="L2 time series")
+    ui.run(port=port, reload=reload, show=False, title="L2 time series")
