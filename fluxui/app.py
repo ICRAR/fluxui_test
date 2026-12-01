@@ -59,6 +59,12 @@ def variable_options(meta: dict[str, dict[str, Any]]) -> dict[str, str]:
     }
 
 
+def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
+    start_ts = pd.Timestamp(start)
+    end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
+    return ds.isel(time=(ds["time"] >= start_ts) & (ds["time"] < end_ts))
+
+
 def build_chart_options(
     l2: xr.Dataset,
     l1: xr.Dataset | None,
@@ -69,10 +75,8 @@ def build_chart_options(
     show_flagged: bool,
 ) -> dict:
     """Build ECharts options for the selected variables and date range."""
-    start_ts = pd.Timestamp(start)
-    end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
-    l2_sub = l2.sel(time=slice(start_ts, end_ts))
-    l1_sub = l1.sel(time=slice(start_ts, end_ts)) if l1 is not None else None
+    l2_sub = _select_date_range(l2, start, end)
+    l1_sub = _select_date_range(l1, start, end) if l1 is not None else None
 
     times = pd.DatetimeIndex(l2_sub["time"].to_numpy())
 
@@ -184,9 +188,7 @@ def summary_rows(
     end: str,
 ) -> list[dict[str, Any]]:
     """QC summary for the selected variables and date range."""
-    start_ts = pd.Timestamp(start)
-    end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
-    sub = l2.sel(time=slice(start_ts, end_ts))
+    sub = _select_date_range(l2, start, end)
     rows = []
     for name in names:
         flag_name = f"{name}_QCFlag"
