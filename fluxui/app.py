@@ -62,7 +62,8 @@ def variable_options(meta: dict[str, dict[str, Any]]) -> dict[str, str]:
 def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     start_ts = pd.Timestamp(start)
     end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
-    return ds.isel(time=(ds["time"] >= start_ts) & (ds["time"] < end_ts))
+    times = pd.DatetimeIndex(ds["time"].to_numpy())
+    return ds.isel(time=(times >= start_ts) & (times < end_ts))
 
 
 def build_chart_options(

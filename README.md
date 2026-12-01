@@ -207,6 +207,18 @@ ruff check .
 
 GitHub Actions runs the same lint checks on pull requests and pushes to any branch.
 
+## Type checking
+
+With the development dependencies installed, run:
+
+```bash
+python -m pyright
+```
+
+GitHub Actions runs this check on pull requests and pushes to any branch.
+Pyright uses the project configuration in `pyproject.toml`; its results can
+differ from Pylance because Pylance includes additional type stubs.
+
 ## Troubleshooting
 
 ### Port 8091 is already in use
