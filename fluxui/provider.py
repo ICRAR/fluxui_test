@@ -12,6 +12,16 @@ from typing import Any, Protocol
 import xarray as xr
 
 
+def annual_subset(
+    dataset: xr.Dataset, site: str, level: str, year: int
+) -> xr.Dataset:
+    """Select records from one calendar year or report that none exist."""
+    subset = dataset.isel(time=dataset["time"].dt.year == year)
+    if subset.sizes.get("time", 0) == 0:
+        raise ValueError(f"No {level} records for {site} in {year}")
+    return subset
+
+
 class FluxProvider(Protocol):
     """The seam between the UI and the processing/storage layer."""
 
@@ -58,5 +68,5 @@ class FluxProvider(Protocol):
         ...
 
     def export_nc(self, site: str, level: str, year: int) -> bytes:
-        """Return an annual NetCDF export as bytes."""
+        """Return a calendar year's NetCDF export, or raise if it has no records."""
         ...

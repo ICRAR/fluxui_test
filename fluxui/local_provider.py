@@ -38,6 +38,8 @@ from fluxcore.orchestration.qc_pipeline import apply_qc
 from fluxcore.services.metadata.qc_config_schema import SiteQCConfig
 from ruamel.yaml import YAML
 
+from .provider import annual_subset
+
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
 GOOD_CODES = (0, 10)
@@ -563,7 +565,5 @@ class LocalProvider:
 
     def export_nc(self, site: str, level: str, year: int) -> bytes:
         dataset = self.open_dataset(site, level)
-        subset = dataset.sel(time=slice(f"{year}-01-01", f"{year + 1}-01-01"))
-        if subset.sizes.get("time", 0) == 0:
-            raise ValueError(f"No {level} records for {site} in {year}")
+        subset = annual_subset(dataset, site, level, year)
         return netcdf_bytes(subset)
