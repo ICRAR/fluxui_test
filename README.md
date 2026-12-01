@@ -154,9 +154,22 @@ python -m fluxui
 
 Then open <http://localhost:8091/>.
 
+For development, start the application in reload mode instead of the normal
+`fluxui` command:
+
+```bash
+fluxui --reload
+```
+
+`python -m fluxui` is an equivalent normal-run option when the package is on
+Python's module path, but it is not used with the reload flag. NiceGUI's
+reloader does not reliably support `python -m` startup. Use plain `fluxui` for
+normal demo/production runs, and `fluxui --reload` for development. The browser
+reconnects after Python source changes.
+
 The current viewer provides:
 
-- multi-variable time-series selection
+- single-variable time-series selection
 - a single padded y-axis fitted to the selected L2 data and, when enabled,
   the displayed QC-flagged L1 values
 - compact start/end date inputs with on-demand calendar pickers
