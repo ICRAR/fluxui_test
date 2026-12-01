@@ -216,8 +216,10 @@ python -m pyright
 ```
 
 GitHub Actions runs this check on pull requests and pushes to any branch.
-Pyright uses the project configuration in `pyproject.toml`; its results can
-differ from Pylance because Pylance includes additional type stubs.
+Pyright uses `pyrightconfig.json` to check `fluxui` and `tests` in standard mode
+against Python 3.12. Its results can differ from Pylance because Pylance includes
+additional type stubs. The configuration also supports an editable `fluxcore`
+checkout in `../fluxcore`, as described in the installation instructions.
 
 ## Troubleshooting
 

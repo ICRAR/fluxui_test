@@ -28,11 +28,6 @@ extend-exclude = ["fluxui.egg-info", "data"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
 
-[tool.pyright]
-include = ["fluxui", "tests"]
-pythonVersion = "3.12"
-typeCheckingMode = "basic"
-
 [tool.setuptools]
 packages = ["fluxui"]
 

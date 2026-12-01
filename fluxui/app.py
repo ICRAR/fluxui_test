@@ -192,7 +192,7 @@ def summary_rows(
     names: list[str],
     start: str,
     end: str,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, int | str]]:
     """QC summary for the selected variables and date range."""
     sub = _select_date_range(l2, start, end)
     rows = []
