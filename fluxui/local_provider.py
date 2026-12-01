@@ -35,6 +35,7 @@ from fluxcore import (
 # apply_qc is not part of fluxcore's public API. The demo provider uses it
 # directly because fluxcore exposes no public in-memory L2 entry point.
 from fluxcore.orchestration.qc_pipeline import apply_qc
+from fluxcore.services.metadata.qc_config_schema import SiteQCConfig
 from ruamel.yaml import YAML
 
 from .provider import annual_subset
@@ -257,7 +258,11 @@ class LocalProvider:
             return {}
         with path.open("r", encoding="utf-8") as fh:
             data = YAML(typ="safe").load(fh)
-        return data or {}
+        if not data:
+            return {}
+        if "variables" in data:
+            return data["variables"] or {}
+        return data
 
     def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
         l1 = self.ensure_l1(site)
@@ -265,34 +270,50 @@ class LocalProvider:
         dependency_defaults = load_dependency_defaults()
         range_defaults = load_range_defaults()
         resolved = resolve_qc_config(qc, dependency_defaults, range_defaults, l1)
-        raw_site = self.load_l2_config(site)
+        default_resolved = resolve_qc_config(
+            SiteQCConfig(site_name=site, variables={}),
+            dependency_defaults,
+            range_defaults,
+            l1,
+        )
 
         result: dict[str, dict[str, Any]] = {}
         for variable, spec in resolved.variables.items():
             fields: dict[str, Any] = {}
-            site_spec = raw_site.get(variable) or {}
+            site_spec = qc.variables.get(variable)
             for field, value in spec.model_dump(mode="json").items():
                 if value is None:
                     continue
                 source = "site"
-                if site_spec.get(field) is None:
-                    if field == "range_check":
+                site_value = getattr(site_spec, field, None) if site_spec else None
+                if site_value is None:
+                    if field == "dependency_check":
                         default_spec = dependency_defaults.get(variable)
-                        if default_spec and default_spec.range_check is not None:
-                            source = "default"
-                        else:
-                            source = "default"
-                    elif field == "dependency_check":
-                        default_spec = dependency_defaults.get(variable)
-                        if default_spec and default_spec.dependency_check:
-                            source = "default"
-                        else:
-                            source = "derived"
+                        source = (
+                            "default"
+                            if default_spec and default_spec.dependency_check
+                            else "derived"
+                        )
                     else:
-                        source = "none"
-                fields[field] = {"value": value, "source": source}
+                        source = "default"
+                field_info = {"value": value, "source": source}
+                if field == "range_check":
+                    default_spec = default_resolved.variables.get(variable)
+                    if default_spec and default_spec.range_check:
+                        field_info["default_value"] = (
+                            default_spec.range_check.model_dump(mode="json")
+                        )
+                fields[field] = field_info
             result[variable] = {"fields": fields}
         return result
+
+    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+        """Return the range checks recorded when this site's L2 file was built."""
+        path = self.processed_dir / f"{site}_L2_variables.json"
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload.get("range_checks")
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         target = (
@@ -313,22 +334,36 @@ class LocalProvider:
             if data is None:
                 data = {}
         else:
-            data = {}
+            data = {"site": site, "variables": {}}
+
+        if "variables" in data:
+            variables = data["variables"] or {}
+        else:
+            variables = {}
+            for key in list(data):
+                if key not in {"site", "paths"}:
+                    variables[key] = data.pop(key)
+            data["site"] = site
+        if data.get("site") is None:
+            data["site"] = site
 
         for variable, spec in cfg.items():
-            if variable not in data:
-                data[variable] = spec
+            if variable not in variables:
+                variables[variable] = spec
                 continue
-            node = data[variable]
+            node = variables[variable]
             for field, value in spec.items():
                 node[field] = value
             for field in list(node.keys()):
                 if field not in spec:
                     del node[field]
 
-        for variable in list(data.keys()):
+        for variable in list(variables.keys()):
             if variable not in cfg:
-                del data[variable]
+                del variables[variable]
+            elif not variables[variable]:
+                del variables[variable]
+        data["variables"] = variables
 
         from io import StringIO
 
@@ -407,11 +442,31 @@ class LocalProvider:
         l2.attrs["processing_level"] = "L2"
 
         export_netcdf(l2, self._nc_path(site, "L2"))
-        self._write_variable_metadata(site, l2)
+        self._write_variable_metadata(site, l2, qc, resolved)
         messages.append(f"Exported {self._nc_path(site, 'L2').name}")
         return l2
 
-    def _write_variable_metadata(self, site: str, ds: xr.Dataset) -> None:
+    def _write_variable_metadata(
+        self,
+        site: str,
+        ds: xr.Dataset,
+        qc: SiteQCConfig,
+        resolved: SiteQCConfig,
+    ) -> None:
+        range_checks = {}
+        for variable, spec in resolved.variables.items():
+            if spec.range_check is not None:
+                site_spec = qc.variables.get(variable)
+                source = (
+                    "site"
+                    if site_spec is not None and site_spec.range_check is not None
+                    else "default"
+                )
+                range_checks[variable] = {
+                    "lower": spec.range_check.lower,
+                    "upper": spec.range_check.upper,
+                    "source": source,
+                }
         payload = {
             "site": site,
             "processing_level": ds.attrs.get("processing_level", "L2"),
@@ -420,6 +475,7 @@ class LocalProvider:
             "time_coverage_end": ds.attrs.get("time_coverage_end"),
             "n_records": ds.sizes["time"],
             "variables": variable_metadata(ds),
+            "range_checks": range_checks,
         }
         path = self.processed_dir / f"{site}_L2_variables.json"
         path.parent.mkdir(parents=True, exist_ok=True)
