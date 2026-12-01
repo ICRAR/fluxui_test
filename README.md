@@ -170,7 +170,8 @@ reconnects after Python source changes.
 The current viewer provides:
 
 - single-variable time-series selection
-- a single padded y-axis fitted to the selected L2 data
+- a single padded y-axis fitted to the selected L2 data and, when enabled,
+  the displayed QC-flagged L1 values
 - compact start/end date inputs with on-demand calendar pickers
 - an optional rejected-value overlay from L1
 - a QC-flag summary for the selected date range
@@ -190,7 +191,8 @@ python -m pip install -e '.[test]'
 python -m unittest discover -s tests
 ```
 
-The tests cover the fake and local providers without requiring real data.
+The tests cover the fake and local providers and viewer chart options without
+requiring real data.
 GitHub Actions runs them on pull requests and pushes to any branch, using the
 latest `fluxcore` `main` branch.
 
