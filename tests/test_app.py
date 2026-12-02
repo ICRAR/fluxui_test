@@ -10,9 +10,18 @@ from nicegui import ui
 from fluxui.app import (
     ChartOptions,
     build_chart_options,
+    splitter_toggle_state,
     summary_rows,
     variable_metadata,
 )
+
+
+class TestSplitterToggleState(unittest.TestCase):
+    def test_open_reverse_pane_collapses_to_zero(self) -> None:
+        self.assertEqual(splitter_toggle_state(250, 250, (250, 600)), (0, [0, 600]))
+
+    def test_collapsed_reverse_pane_restores_minimum_size(self) -> None:
+        self.assertEqual(splitter_toggle_state(0, 250, (250, 600)), (250, [250, 600]))
 
 
 class TestChartAxisLimits(unittest.TestCase):

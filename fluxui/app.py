@@ -181,6 +181,16 @@ def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     return ds.isel(time=(times >= start_ts) & (times < end_ts))
 
 
+def splitter_toggle_state(
+    value: float | None, expanded_size: int, limits: tuple[int, int]
+) -> tuple[int, list[int]]:
+    """Return the next splitter value and limits for collapse/restore."""
+    collapsed = value is not None and value < 1
+    if collapsed:
+        return expanded_size, [limits[0], limits[1]]
+    return 0, [0, limits[1]]
+
+
 def build_chart_options(
     l2: xr.Dataset,
     l1: xr.Dataset | None,
@@ -455,6 +465,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 "text-sm text-white opacity-70"
             )
 
+        # reverse=True makes the value control workspace.after (Config), so
+        # zero hides Config and expands the graph rather than the other way around.
         workspace = ui.splitter(
             horizontal=True, reverse=True, value=250, limits=(250, 600)
         ).props("unit=px").classes("w-full h-full").style(
@@ -639,13 +651,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             )
 
         def toggle_bottom_pane() -> None:
-            collapsed = workspace.value is not None and workspace.value < 1
-            workspace.props["limits"] = [250, 600] if collapsed else [0, 600]
-            workspace.set_value(250 if collapsed else 0)
+            next_value, next_limits = splitter_toggle_state(
+                workspace.value, 250, (250, 600)
+            )
+            collapsed = next_value == 250
+            workspace.props["limits"] = next_limits
+            workspace.set_value(next_value)
             config_edge_tab.set_visibility(not collapsed)
             plot_area.classes(
-                add=None if collapsed else "pb-8",
-                remove="pb-8" if collapsed else None,
+                add="pb-8" if next_value == 0 else None,
+                remove="pb-8" if next_value > 0 else None,
             )
 
         controls_close_button.on_click(toggle_left_pane)
