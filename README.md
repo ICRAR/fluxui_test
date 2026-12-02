@@ -209,6 +209,20 @@ ruff check .
 
 GitHub Actions runs the same lint checks on pull requests and pushes to any branch.
 
+## Type checking
+
+With the development dependencies installed, run:
+
+```bash
+python -m pyright
+```
+
+GitHub Actions runs this check on pull requests and pushes to any branch.
+Pyright uses `pyrightconfig.json` to check `fluxui` and `tests` in standard mode
+against Python 3.12. Its results can differ from Pylance because Pylance includes
+additional type stubs. The configuration also supports an editable `fluxcore`
+checkout in `../fluxcore`, as described in the installation instructions.
+
 ## Troubleshooting
 
 ### Port 8091 is already in use
