@@ -3,11 +3,26 @@
 import unittest
 
 from fluxui.app import (
+    datetime_local_input_value,
     range_draft_changes,
     selected_check_variables,
     update_exclude_dates,
     update_range_overrides,
 )
+
+
+class TestDateTimeLocalInputValue(unittest.TestCase):
+    def test_formats_supported_values_without_timezone_offsets(self) -> None:
+        self.assertEqual(datetime_local_input_value(None), "")
+        self.assertEqual(datetime_local_input_value(""), "")
+        self.assertEqual(
+            datetime_local_input_value("2025-01-01"),
+            "2025-01-01T00:00:00",
+        )
+        self.assertEqual(
+            datetime_local_input_value("2025-01-01 10:30:45+08:00"),
+            "2025-01-01T10:30:45",
+        )
 
 
 class TestRangeEditorSelection(unittest.TestCase):

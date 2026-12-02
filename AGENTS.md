@@ -18,6 +18,12 @@
   and `site_metadata/` within that data root. The config root's
   `operational/<site>.yml` supplies L1 configuration and the site list;
   `operational/L2/<site>.yml` supplies operational L2 configuration.
+- Each root is resolved independently: an explicit `LocalProvider` argument
+  takes precedence over its matching environment variable, then the config and
+  metadata roots default beneath the data root. Setting only `data_root` does
+  not override inherited `FLUXUI_CONFIG_ROOT` or `FLUXUI_METADATA_ROOT`;
+  tests using temporary roots should clear inherited overrides or pass all
+  three roots explicitly.
 - UI L2 check edits are saved to `working/L2/<site>.yml` under the data root.
   An existing working file takes precedence over the operational L2 file for
   UI builds; it is not continuously merged with changes to the operational

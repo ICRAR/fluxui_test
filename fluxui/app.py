@@ -15,7 +15,7 @@ functions or TERN pipeline code directly.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal, NotRequired, TypedDict
 
 import numpy as np
@@ -193,6 +193,19 @@ def update_exclude_dates(
 
         updated.setdefault(variable, {})["exclude_dates"] = normalized
     return updated
+
+
+def datetime_local_input_value(value: date | datetime | str | None) -> str:
+    """Format an exclusion bound for a timezone-naive datetime-local input."""
+    if value is None or value == "":
+        return ""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        return f"{value.isoformat()}T00:00"
+    else:
+        parsed = datetime.fromisoformat(value)
+    return parsed.replace(tzinfo=None).isoformat()
 
 
 def selected_check_variables(selected: str | list[str] | None) -> list[str]:
@@ -499,6 +512,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     "effect after an L2 run."
                 ).classes("text-xs text-gray-500")
                 applied_status = ui.label().classes("text-sm text-gray-500")
+                ui.label(
+                    "Date-exclusion bounds are inclusive local times without "
+                    "timezone offsets. Blank bounds are unbounded; both blank "
+                    "excludes all dates."
+                ).classes("text-xs text-gray-500")
                 checks_editor = ui.column().classes(
                     "w-full gap-2 overflow-x-auto"
                 )
@@ -515,21 +533,24 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
         def render_checks(selected: str | list[str] | None) -> None:
             checks_editor.clear()
-            if applied_ranges is None:
+            if applied_ranges is None or applied_exclusions is None:
                 applied_status.set_text(
-                    "Applied bounds were not recorded for this dataset. "
-                    "Run L2 to record them."
+                    "Some applied check details were not recorded for this "
+                    "dataset. Run L2 to record them."
                 )
             else:
-                applied_status.set_text("Applied bounds are recorded for this dataset.")
+                applied_status.set_text(
+                    "Applied check details are recorded for this dataset."
+                )
 
             overrides = provider.load_l2_config(site)
             variables = selected_check_variables(selected)
             grid_style = (
-                "min-width: 900px; display: grid; "
-                "grid-template-columns: minmax(7rem, 1fr) "
-                "minmax(10rem, 1.5fr) 7rem 7rem "
-                "minmax(9rem, 1.2fr) 11rem; "
+                "min-width: 1320px; display: grid; "
+                "grid-template-columns: minmax(6rem, 0.8fr) "
+                "minmax(8rem, 1fr) minmax(10rem, 1.3fr) "
+                "minmax(36rem, 3fr) minmax(7rem, 0.9fr) "
+                "minmax(12rem, 1.3fr); "
                 "align-items: center; column-gap: 8px;"
             )
             with checks_editor:
@@ -542,12 +563,15 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         ui.label("Variable").classes(
                             "text-xs font-semibold text-gray-500"
                         )
-                        ui.label("Applied bounds").classes(
+                        ui.label("Type").classes(
                             "text-xs font-semibold text-gray-500"
                         )
-                        ui.label("Range bounds").classes(
+                        ui.label("Applied").classes(
                             "text-xs font-semibold text-gray-500"
-                        ).style("grid-column: span 2;")
+                        )
+                        ui.label("Settings").classes(
+                            "text-xs font-semibold text-gray-500"
+                        )
                         ui.label("Source").classes(
                             "text-xs font-semibold text-gray-500"
                         )
@@ -617,6 +641,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     }
                     with ui.card().classes("w-full p-2").style(grid_style):
                         ui.label(variable).classes("font-semibold")
+                        ui.label("Range check").classes(
+                            "text-sm whitespace-nowrap"
+                        )
                         if applied is None:
                             ui.label("Not recorded").classes(
                                 "text-xs text-gray-500"
@@ -627,14 +654,15 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 f"({applied['source']})"
                             ).classes("text-xs text-gray-500 whitespace-nowrap")
 
-                        lower_input = ui.number(
-                            label="Lower",
-                            value=initial.get("lower") if initial else None,
-                        ).props("dense").classes("w-full")
-                        upper_input = ui.number(
-                            label="Upper",
-                            value=initial.get("upper") if initial else None,
-                        ).props("dense").classes("w-full")
+                        with ui.row().classes("w-full items-center no-wrap gap-2"):
+                            lower_input = ui.number(
+                                label="Lower",
+                                value=initial.get("lower") if initial else None,
+                            ).props("dense").classes("flex-1")
+                            upper_input = ui.number(
+                                label="Upper",
+                                value=initial.get("upper") if initial else None,
+                            ).props("dense").classes("flex-1")
                         if source != "site":
                             lower_input.disable()
                             upper_input.disable()
@@ -736,131 +764,162 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     )
                     window_widgets: list[dict[str, Any]] = []
                     applied_windows = (applied_exclusions or {}).get(variable, [])
-
-                    with ui.card().classes("w-full p-3"):
-                        ui.label(f"{variable} — exclude_dates").classes(
-                            "font-semibold"
-                        )
-                        if applied_exclusions is None:
-                            ui.label(
-                                "Applied exclusion windows were not recorded for "
-                                "this dataset."
-                            ).classes("text-xs text-gray-500")
-                        elif not applied_windows:
-                            ui.label("Applied: no date exclusions").classes(
-                                "text-xs text-gray-500"
+                    applied_summaries: list[str] = []
+                    if applied_exclusions is None:
+                        applied_summaries.append("Not recorded")
+                    elif not applied_windows:
+                        applied_summaries.append("No applied windows")
+                    else:
+                        for window in applied_windows:
+                            start_value = window.get("start")
+                            end_value = window.get("end")
+                            start_text = (
+                                start_value.isoformat(sep=" ")
+                                if isinstance(start_value, datetime)
+                                else str(start_value or "unbounded")
                             )
-                        else:
-                            for window in applied_windows:
-                                start_value = window.get("start")
-                                end_value = window.get("end")
-                                start_text = (
-                                    start_value.isoformat(sep=" ")
-                                    if isinstance(start_value, datetime)
-                                    else str(start_value or "unbounded")
-                                )
-                                end_text = (
-                                    end_value.isoformat(sep=" ")
-                                    if isinstance(end_value, datetime)
-                                    else str(end_value or "unbounded")
-                                )
-                                comment = window.get("comment")
-                                summary = f"Applied: {start_text} to {end_text}"
-                                if comment:
-                                    summary += f" — {comment}"
-                                ui.label(summary).classes("text-xs text-gray-500")
+                            end_text = (
+                                end_value.isoformat(sep=" ")
+                                if isinstance(end_value, datetime)
+                                else str(end_value or "unbounded")
+                            )
+                            summary = f"{start_text} to {end_text}"
+                            comment = window.get("comment")
+                            if comment:
+                                summary += f" — {comment}"
+                            applied_summaries.append(summary)
 
-                        ui.label(
-                            "Bounds are inclusive. Leave a bound empty for an "
-                            "open-ended window; an empty start and end excludes all "
-                            "dates."
-                        ).classes("text-xs text-gray-500")
+                    source_text = (
+                        "Site override (draft)"
+                        if draft_windows is not None
+                        else "Site override"
+                        if saved_windows
+                        else "No site override"
+                    )
 
-                        def persist_exclusion_draft(
-                            variable_name: str,
-                            controls: list[dict[str, Any]],
-                        ) -> None:
-                            exclusion_drafts[variable_name] = [
-                                {
-                                    "start": item["start"].value,
-                                    "end": item["end"].value,
-                                    "comment": item["comment"].value,
-                                }
-                                for item in controls
-                            ]
+                    def persist_exclusion_draft(
+                        variable_name: str,
+                        controls: list[dict[str, Any]],
+                    ) -> None:
+                        exclusion_drafts[variable_name] = [
+                            {
+                                "start": item["start"].value,
+                                "end": item["end"].value,
+                                "comment": item["comment"].value,
+                            }
+                            for item in controls
+                        ]
 
-                        for window_index, window in enumerate(initial_windows):
-                            with ui.row().classes("w-full items-center no-wrap"):
+                    def add_exclusion_window(
+                        _event: Any,
+                        variable_name: str = variable,
+                        widgets: list[dict[str, Any]] = window_widgets,
+                    ) -> None:
+                        persist_exclusion_draft(variable_name, widgets)
+                        exclusion_drafts[variable_name].append(
+                            {"start": "", "end": "", "comment": ""}
+                        )
+                        render_checks(var_select.value or [])
+
+                    if not initial_windows:
+                        with ui.card().classes("w-full p-2").style(grid_style):
+                            ui.label(variable).classes("font-semibold")
+                            ui.label("Date exclusions").classes(
+                                "text-sm whitespace-nowrap"
+                            )
+                            with ui.column().classes("gap-0"):
+                                for summary in applied_summaries:
+                                    ui.label(summary).classes(
+                                        "text-xs text-gray-500"
+                                    )
+                            ui.label("No exclusion windows").classes(
+                                "text-sm text-gray-500"
+                            )
+                            ui.label(source_text).classes(
+                                "text-sm whitespace-nowrap"
+                            )
+                            ui.button(
+                                "Add window", on_click=add_exclusion_window
+                            ).props("dense")
+                        continue
+
+                    for window_index, window in enumerate(initial_windows):
+                        with ui.card().classes("w-full p-2").style(grid_style):
+                            ui.label(variable).classes("font-semibold")
+                            ui.label("Date exclusions").classes(
+                                "text-sm whitespace-nowrap"
+                            )
+                            with ui.column().classes("gap-0"):
+                                if window_index == 0:
+                                    for summary in applied_summaries:
+                                        ui.label(summary).classes(
+                                            "text-xs text-gray-500"
+                                        )
+                            with ui.row().classes(
+                                "w-full items-center no-wrap gap-2"
+                            ):
                                 start_input = ui.input(
-                                    "Start (inclusive)",
-                                    value=(
-                                        window["start"].isoformat(sep=" ")
-                                        if isinstance(window.get("start"), datetime)
-                                        else str(window.get("start") or "")
+                                    "Start",
+                                    value=datetime_local_input_value(
+                                        window.get("start")
                                     ),
-                                ).props("placeholder='YYYY-MM-DD HH:MM[:SS]'").classes(
+                                ).props("type=datetime-local step=any dense").classes(
                                     "flex-1"
-                                )
+                                ).style("min-width: 11rem")
                                 end_input = ui.input(
-                                    "End (inclusive)",
-                                    value=(
-                                        window["end"].isoformat(sep=" ")
-                                        if isinstance(window.get("end"), datetime)
-                                        else str(window.get("end") or "")
+                                    "End",
+                                    value=datetime_local_input_value(
+                                        window.get("end")
                                     ),
-                                ).props("placeholder='YYYY-MM-DD HH:MM[:SS]'").classes(
+                                ).props("type=datetime-local step=any dense").classes(
                                     "flex-1"
-                                )
+                                ).style("min-width: 11rem")
                                 comment_input = ui.input(
-                                    "Reason (optional)",
+                                    "Reason",
                                     value=str(window.get("comment") or ""),
-                                ).classes("flex-1")
+                                ).props("dense").classes("flex-1").style(
+                                    "min-width: 9rem"
+                                )
+                            ui.label(source_text).classes(
+                                "text-sm whitespace-nowrap"
+                            )
+                            with ui.row().classes("items-center no-wrap"):
                                 remove_button = ui.button("Remove").props("dense")
 
-                            controls = {
-                                "start": start_input,
-                                "end": end_input,
-                                "comment": comment_input,
-                            }
-                            window_widgets.append(controls)
+                                def persist_exclusion_change(
+                                    _event: Any,
+                                    variable_name: str = variable,
+                                    widgets: list[dict[str, Any]] = window_widgets,
+                                ) -> None:
+                                    persist_exclusion_draft(variable_name, widgets)
 
-                            def persist_exclusion_change(
-                                _event: Any,
-                                variable_name: str = variable,
-                                widgets: list[dict[str, Any]] = window_widgets,
-                            ) -> None:
-                                persist_exclusion_draft(variable_name, widgets)
+                                controls = {
+                                    "start": start_input,
+                                    "end": end_input,
+                                    "comment": comment_input,
+                                }
+                                window_widgets.append(controls)
+                                start_input.on_value_change(persist_exclusion_change)
+                                end_input.on_value_change(persist_exclusion_change)
+                                comment_input.on_value_change(
+                                    persist_exclusion_change
+                                )
 
-                            start_input.on_value_change(persist_exclusion_change)
-                            end_input.on_value_change(persist_exclusion_change)
-                            comment_input.on_value_change(persist_exclusion_change)
+                                def remove_exclusion_window(
+                                    _event: Any,
+                                    index: int = window_index,
+                                    variable_name: str = variable,
+                                    widgets: list[dict[str, Any]] = window_widgets,
+                                ) -> None:
+                                    widgets.pop(index)
+                                    persist_exclusion_draft(variable_name, widgets)
+                                    render_checks(var_select.value or [])
 
-                            def remove_exclusion_window(
-                                _event: Any,
-                                index: int = window_index,
-                                variable_name: str = variable,
-                                widgets: list[dict[str, Any]] = window_widgets,
-                            ) -> None:
-                                widgets.pop(index)
-                                persist_exclusion_draft(variable_name, widgets)
-                                render_checks(var_select.value or [])
-
-                            remove_button.on_click(remove_exclusion_window)
-
-                        def add_exclusion_window(
-                            _event: Any,
-                            variable_name: str = variable,
-                            widgets: list[dict[str, Any]] = window_widgets,
-                        ) -> None:
-                            persist_exclusion_draft(variable_name, widgets)
-                            exclusion_drafts[variable_name].append(
-                                {"start": "", "end": "", "comment": ""}
-                            )
-                            render_checks(var_select.value or [])
-
-                        ui.button(
-                            "Add exclusion window", on_click=add_exclusion_window
-                        ).props("dense")
+                                remove_button.on_click(remove_exclusion_window)
+                                if window_index == len(initial_windows) - 1:
+                                    ui.button(
+                                        "Add window", on_click=add_exclusion_window
+                                    ).props("dense")
 
         def save_check_draft() -> bool:
             try:
