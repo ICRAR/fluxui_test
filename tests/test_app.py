@@ -5,8 +5,14 @@ import unittest
 import numpy as np
 import pandas as pd
 import xarray as xr
+from nicegui import ui
 
-from fluxui.app import build_chart_options, summary_rows, variable_metadata
+from fluxui.app import (
+    ChartOptions,
+    build_chart_options,
+    summary_rows,
+    variable_metadata,
+)
 
 
 class TestChartAxisLimits(unittest.TestCase):
@@ -31,7 +37,7 @@ class TestChartAxisLimits(unittest.TestCase):
             coords={"time": time},
         )
 
-    def chart(self, show_flagged: bool, l1: xr.Dataset | None) -> dict:
+    def chart(self, show_flagged: bool, l1: xr.Dataset | None) -> ChartOptions:
         return build_chart_options(
             self.l2,
             l1,
@@ -42,19 +48,40 @@ class TestChartAxisLimits(unittest.TestCase):
             show_flagged,
         )
 
+    def assert_axis_limits(
+        self, options: ChartOptions, expected_min: float, expected_max: float
+    ) -> None:
+        axis = options["yAxis"]
+        if "min" not in axis or "max" not in axis:
+            self.fail("Expected both y-axis limits")
+        self.assertAlmostEqual(axis["min"], expected_min)
+        self.assertAlmostEqual(axis["max"], expected_max)
+
     def test_limits_without_overlay_use_only_l2(self) -> None:
         # Hidden L1 values must not affect the axis.
         options = self.chart(False, self.l1)
-        self.assertAlmostEqual(options["yAxis"]["min"], 0.95)
-        self.assertAlmostEqual(options["yAxis"]["max"], 2.05)
+        self.assert_axis_limits(options, 0.95, 2.05)
         self.assertEqual(len(options["series"]), 1)
+
+    def test_options_are_accepted_by_nicegui(self) -> None:
+        options = self.chart(True, self.l1)
+        chart = ui.echart(dict(options))
+        self.assertEqual(chart.options, options)
+
+    def test_no_finite_values_have_no_axis_limits(self) -> None:
+        self.l2["Fco2"][:] = np.nan
+        options = self.chart(False, None)
+        self.assertNotIn("min", options["yAxis"])
+        self.assertNotIn("max", options["yAxis"])
+        self.assertEqual(
+            options["series"][0]["data"][0], ["2025-01-01T00:00:00", None]
+        )
 
     def test_limits_include_only_finite_flagged_overlay_values(self) -> None:
         # Only finite, rejected L1 values expand the axis and appear as points.
         options = self.chart(True, self.l1)
         # The visible range [-50, 100] receives 5% padding on each side.
-        self.assertAlmostEqual(options["yAxis"]["min"], -57.5)
-        self.assertAlmostEqual(options["yAxis"]["max"], 107.5)
+        self.assert_axis_limits(options, -57.5, 107.5)
         self.assertEqual(
             options["series"][1]["data"],
             [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
@@ -63,24 +90,21 @@ class TestChartAxisLimits(unittest.TestCase):
     def test_missing_l1_keeps_l2_limits(self) -> None:
         # The overlay remains optional when no L1 dataset is available.
         options = self.chart(True, None)
-        self.assertAlmostEqual(options["yAxis"]["min"], 0.95)
-        self.assertAlmostEqual(options["yAxis"]["max"], 2.05)
+        self.assert_axis_limits(options, 0.95, 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_no_finite_flagged_values_keeps_l2_limits(self) -> None:
         # Missing and infinite rejected values produce no points or axis changes.
         self.l1["Fco2"][2:4] = np.nan
         options = self.chart(True, self.l1)
-        self.assertAlmostEqual(options["yAxis"]["min"], 0.95)
-        self.assertAlmostEqual(options["yAxis"]["max"], 2.05)
+        self.assert_axis_limits(options, 0.95, 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_limits_when_only_flagged_values_are_finite(self) -> None:
         # Flagged L1 values can set the axis even when L2 has no finite values.
         self.l2["Fco2"][:] = np.nan
         options = self.chart(True, self.l1)
-        self.assertAlmostEqual(options["yAxis"]["min"], -57.5)
-        self.assertAlmostEqual(options["yAxis"]["max"], 107.5)
+        self.assert_axis_limits(options, -57.5, 107.5)
 
     def test_extra_l1_timestamp_is_ignored(self) -> None:
         # An unmatched extreme value must not expand the axis.
@@ -93,8 +117,7 @@ class TestChartAxisLimits(unittest.TestCase):
             options["series"][1]["data"],
             [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
         )
-        self.assertAlmostEqual(options["yAxis"]["min"], -57.5)
-        self.assertAlmostEqual(options["yAxis"]["max"], 107.5)
+        self.assert_axis_limits(options, -57.5, 107.5)
 
     def test_missing_l1_timestamp_is_not_plotted(self) -> None:
         # A missing L1 timestamp must not plot or shift another value into its place.
@@ -103,8 +126,7 @@ class TestChartAxisLimits(unittest.TestCase):
         self.assertEqual(
             options["series"][1]["data"], [["2025-01-01T01:30:00", -50.0]]
         )
-        self.assertAlmostEqual(options["yAxis"]["min"], -52.6)
-        self.assertAlmostEqual(options["yAxis"]["max"], 4.6)
+        self.assert_axis_limits(options, -52.6, 4.6)
 
     def test_shifted_l1_timestamps_are_matched_by_time(self) -> None:
         # Equal array lengths must not be mistaken for matching timestamps.
@@ -118,8 +140,7 @@ class TestChartAxisLimits(unittest.TestCase):
                 ["2025-01-01T02:00:00", -50.0],
             ],
         )
-        self.assertAlmostEqual(options["yAxis"]["min"], -1055.0)
-        self.assertAlmostEqual(options["yAxis"]["max"], 155.0)
+        self.assert_axis_limits(options, -1055.0, 155.0)
 
 
 class TestViewerDateRange(unittest.TestCase):
@@ -182,6 +203,18 @@ class TestViewerDateRange(unittest.TestCase):
             summary_rows(self.l2, ["Fco2"], "2025-01-04", "2025-01-04"),
             [{"variable": "Fco2", "records": 0, "flagged": 0, "flagged_pct": "0%"}],
         )
+        options = build_chart_options(
+            self.l2,
+            self.l1,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-04",
+            "2025-01-04",
+            True,
+        )
+        self.assertNotIn("min", options["yAxis"])
+        self.assertNotIn("max", options["yAxis"])
+        self.assertEqual(options["series"][0]["data"], [])
 
 
 if __name__ == "__main__":

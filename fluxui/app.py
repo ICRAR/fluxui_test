@@ -15,7 +15,7 @@ functions or TERN pipeline code directly.
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -40,6 +40,53 @@ TAUPE = "#A5978B"
 MAUVE_BARK = "#5C4742"
 TERRACOTTA_CLAY = "#8D5B4C"
 ESPRESSO = "#5A2A27"
+
+
+class _XAxisOptions(TypedDict):
+    type: Literal["time"]
+    name: str
+    axisLabel: dict[str, str]
+
+
+class _YAxisOptions(TypedDict):
+    type: Literal["value"]
+    name: str
+    scale: bool
+    nameLocation: str
+    nameGap: int
+    axisLine: dict[str, bool]
+    min: NotRequired[float]
+    max: NotRequired[float]
+
+
+class _LineSeries(TypedDict):
+    name: str
+    type: Literal["line"]
+    showSymbol: bool
+    sampling: str
+    connectNulls: bool
+    lineStyle: dict[str, float | str]
+    itemStyle: dict[str, str]
+    data: list[list[str | float | None]]
+
+
+class _ScatterSeries(TypedDict):
+    name: str
+    type: Literal["scatter"]
+    symbolSize: int
+    itemStyle: dict[str, str]
+    data: list[list[str | float]]
+
+
+class ChartOptions(TypedDict):
+    animation: bool
+    tooltip: dict[str, str | dict[str, str]]
+    legend: dict[str, str | int | list[str]]
+    grid: dict[str, int]
+    xAxis: _XAxisOptions
+    yAxis: _YAxisOptions
+    dataZoom: list[dict[str, str | int]]
+    series: list[_LineSeries | _ScatterSeries]
 
 
 def variable_metadata(ds: xr.Dataset) -> dict[str, dict[str, Any]]:
@@ -131,8 +178,7 @@ def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     start_ts = pd.Timestamp(start)
     end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
     times = pd.DatetimeIndex(ds["time"].to_numpy())
-    mask = (times >= start_ts) & (times < end_ts)
-    return ds.isel(time=np.asarray(mask))
+    return ds.isel(time=(times >= start_ts) & (times < end_ts))
 
 
 def build_chart_options(
@@ -143,14 +189,14 @@ def build_chart_options(
     start: str,
     end: str,
     show_flagged: bool,
-) -> dict:
+) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
     l2_sub = _select_date_range(l2, start, end)
     l1_sub = _select_date_range(l1, start, end) if l1 is not None else None
 
     times = pd.DatetimeIndex(l2_sub["time"].to_numpy())
 
-    series: list[dict] = []
+    series: list[_LineSeries | _ScatterSeries] = []
     legend: list[str] = []
     finite_min: list[float] = []
     finite_max: list[float] = []
@@ -163,7 +209,7 @@ def build_chart_options(
         if finite_values.size:
             finite_min.append(float(finite_values.min()))
             finite_max.append(float(finite_values.max()))
-        data = [
+        data: list[list[str | float | None]] = [
             [times[i].isoformat(), None if np.isnan(values[i]) else float(values[i])]
             for i in range(values.size)
         ]
@@ -197,7 +243,7 @@ def build_chart_options(
                 # Non-finite values cannot be plotted or used for axis limits.
                 visible = bad & np.isfinite(l1_values)
                 flagged_values = l1_values[visible]
-                scatter = [
+                scatter: list[list[str | float]] = [
                     [times[i].isoformat(), float(l1_values[i])]
                     for i in range(times.size)
                     if visible[i]
@@ -216,7 +262,7 @@ def build_chart_options(
                         }
                     )
 
-    y_axis = {
+    y_axis: _YAxisOptions = {
         "type": "value",
         "name": "Value",
         "scale": True,
@@ -262,7 +308,7 @@ def summary_rows(
     names: list[str],
     start: str,
     end: str,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, int | str]]:
     """QC summary for the selected variables and date range."""
     sub = _select_date_range(l2, start, end)
     rows = []
@@ -937,7 +983,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             )
             plot_area.clear()
             with plot_area:
-                ui.echart(options).classes("w-full h-full").style(
+                ui.echart(dict(options)).classes("w-full h-full").style(
                     "min-height: 320px;"
                 )
 

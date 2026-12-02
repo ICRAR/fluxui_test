@@ -1,3 +1,6 @@
 {
-  "extraPaths": ["../fluxcore"]
+  "include": ["fluxui", "tests"],
+  "extraPaths": ["../fluxcore"],
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "standard"
 }
