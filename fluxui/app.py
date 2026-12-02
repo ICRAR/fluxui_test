@@ -1007,7 +1007,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             plot_area.clear()
             with plot_area:
                 ui.echart(dict(options)).classes("w-full h-full").style(
-                    "min-height: 320px;"
+                    "min-height: 0;"
                 )
 
             summary_table.rows = summary_rows(l2, [variable], start, end)
