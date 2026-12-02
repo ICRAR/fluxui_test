@@ -208,6 +208,19 @@ def datetime_local_input_value(value: date | datetime | str | None) -> str:
     return parsed.replace(tzinfo=None).isoformat()
 
 
+def add_help_button(title: str, description: str) -> None:
+    """Render a focusable help icon with a tooltip and touch-friendly dialog."""
+    with ui.dialog() as dialog, ui.card():
+        ui.label(title).classes("font-semibold")
+        ui.label(description)
+        ui.button("Close", on_click=dialog.close)
+
+    button = ui.button(icon="info_outline").props("flat round dense")
+    button.props(f'aria-label="{title} help"')
+    button.tooltip(description)
+    button.on_click(dialog.open)
+
+
 def selected_check_variables(selected: str | list[str] | None) -> list[str]:
     """Normalize selected variables for the shared L2 check editor."""
     selected_variables = (
@@ -507,22 +520,20 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 ).classes("text-xs text-gray-500")
                 ui.separator()
                 ui.label("L2 checks").classes("text-lg font-semibold")
-                ui.label(
-                    "Applied checks describe the loaded dataset. Draft checks take "
-                    "effect after an L2 run."
-                ).classes("text-xs text-gray-500")
                 applied_status = ui.label().classes("text-sm text-gray-500")
-                ui.label(
-                    "Date-exclusion bounds are inclusive local times without "
-                    "timezone offsets. Blank bounds are unbounded; both blank "
-                    "excludes all dates."
-                ).classes("text-xs text-gray-500")
                 checks_editor = ui.column().classes(
                     "w-full gap-2 overflow-x-auto"
                 )
                 with ui.row().classes("w-full"):
                     save_ranges_button = ui.button("Save draft")
                     apply_ranges_button = ui.button("Save & apply")
+                save_ranges_button.tooltip(
+                    "Save edits to the working config without rebuilding the "
+                    "loaded L2 dataset."
+                )
+                apply_ranges_button.tooltip(
+                    "Save edits and start an L2 rebuild to apply them."
+                )
                 range_job_status = ui.label().classes("text-sm")
 
         resolved_config = provider.resolved_l2_config(site)
@@ -538,10 +549,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     "Some applied check details were not recorded for this "
                     "dataset. Run L2 to record them."
                 )
+                applied_status.set_visibility(True)
             else:
-                applied_status.set_text(
-                    "Applied check details are recorded for this dataset."
-                )
+                applied_status.set_visibility(False)
 
             overrides = provider.load_l2_config(site)
             variables = selected_check_variables(selected)
@@ -566,9 +576,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         ui.label("Type").classes(
                             "text-xs font-semibold text-gray-500"
                         )
-                        ui.label("Applied").classes(
-                            "text-xs font-semibold text-gray-500"
-                        )
+                        with ui.row().classes("items-center no-wrap gap-1"):
+                            ui.label("Applied").classes(
+                                "text-xs font-semibold text-gray-500"
+                            )
+                            add_help_button(
+                                "Applied checks",
+                                "These values describe checks used to build the "
+                                "currently loaded dataset. Draft edits do not "
+                                "affect it until an L2 rebuild completes.",
+                            )
                         ui.label("Settings").classes(
                             "text-xs font-semibold text-gray-500"
                         )
@@ -641,9 +658,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     }
                     with ui.card().classes("w-full p-2").style(grid_style):
                         ui.label(variable).classes("font-semibold")
-                        ui.label("Range check").classes(
-                            "text-sm whitespace-nowrap"
-                        )
+                        with ui.row().classes("items-center no-wrap gap-1"):
+                            ui.label("Range check").classes(
+                                "text-sm whitespace-nowrap"
+                            )
+                            add_help_button(
+                                "Range check",
+                                "Flags values below the lower bound or above the "
+                                "upper bound. Values equal to either bound are "
+                                "retained.",
+                            )
                         if applied is None:
                             ui.label("Not recorded").classes(
                                 "text-xs text-gray-500"
@@ -824,9 +848,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     if not initial_windows:
                         with ui.card().classes("w-full p-2").style(grid_style):
                             ui.label(variable).classes("font-semibold")
-                            ui.label("Date exclusions").classes(
-                                "text-sm whitespace-nowrap"
-                            )
+                            with ui.row().classes("items-center no-wrap gap-1"):
+                                ui.label("Date exclusions").classes(
+                                    "text-sm whitespace-nowrap"
+                                )
+                                add_help_button(
+                                    "Date exclusions",
+                                    "Bounds are inclusive local times without "
+                                    "timezone offsets. A blank bound is unbounded; "
+                                    "if both are blank, all dates are excluded.",
+                                )
                             with ui.column().classes("gap-0"):
                                 for summary in applied_summaries:
                                     ui.label(summary).classes(
@@ -846,9 +877,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     for window_index, window in enumerate(initial_windows):
                         with ui.card().classes("w-full p-2").style(grid_style):
                             ui.label(variable).classes("font-semibold")
-                            ui.label("Date exclusions").classes(
-                                "text-sm whitespace-nowrap"
-                            )
+                            with ui.row().classes("items-center no-wrap gap-1"):
+                                ui.label("Date exclusions").classes(
+                                    "text-sm whitespace-nowrap"
+                                )
+                                add_help_button(
+                                    "Date exclusions",
+                                    "Bounds are inclusive local times without "
+                                    "timezone offsets. A blank bound is unbounded; "
+                                    "if both are blank, all dates are excluded.",
+                                )
                             with ui.column().classes("gap-0"):
                                 if window_index == 0:
                                     for summary in applied_summaries:
