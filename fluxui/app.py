@@ -14,6 +14,7 @@ functions or TERN pipeline code directly.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import date, datetime
 from typing import Any, Literal, NotRequired, TypedDict
@@ -206,6 +207,53 @@ def datetime_local_input_value(value: date | datetime | str | None) -> str:
     else:
         parsed = datetime.fromisoformat(value)
     return parsed.replace(tzinfo=None).isoformat()
+
+
+def _normalized_exclusion_bound(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        parsed = datetime.combine(value, datetime.min.time())
+    else:
+        parsed = datetime.fromisoformat(str(value))
+    return parsed.replace(tzinfo=None)
+
+
+def _exclusion_windows_signature(
+    windows: list[dict[str, Any]],
+) -> set[tuple[datetime | None, datetime | None]]:
+    return {
+        (
+            _normalized_exclusion_bound(window.get("start")),
+            _normalized_exclusion_bound(window.get("end")),
+        )
+        for window in windows
+    }
+
+
+def check_settings_differ(
+    current_range: dict[str, Any] | None,
+    current_exclusions: list[dict[str, Any]],
+    applied_range: dict[str, Any] | None,
+    applied_exclusions: list[dict[str, Any]],
+) -> bool:
+    """Compare effective check behavior, excluding metadata like source/comments."""
+    current_bounds = (
+        (current_range.get("lower"), current_range.get("upper"))
+        if current_range is not None
+        else None
+    )
+    applied_bounds = (
+        (applied_range.get("lower"), applied_range.get("upper"))
+        if applied_range is not None
+        else None
+    )
+    return current_bounds != applied_bounds or (
+        _exclusion_windows_signature(current_exclusions)
+        != _exclusion_windows_signature(applied_exclusions)
+    )
 
 
 def add_help_button(
@@ -572,14 +620,57 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             overrides = provider.load_l2_config(site)
             variables = selected_check_variables(selected)
             grid_style = (
-                "min-width: 1220px; display: grid; "
+                "min-width: 1080px; display: grid; "
                 "grid-template-columns: minmax(8rem, 1fr) "
-                "minmax(10rem, 1.3fr) minmax(36rem, 3fr) "
-                "minmax(7rem, 0.9fr) minmax(12rem, 1.3fr); "
+                "minmax(36rem, 3fr) minmax(7rem, 0.9fr) "
+                "minmax(12rem, 1.3fr); "
                 "align-items: center; column-gap: 8px;"
             )
 
-            def render_range_row(variable: str) -> None:
+            def variable_settings_differ(variable: str) -> bool:
+                if applied_ranges is None or applied_exclusions is None:
+                    return False
+
+                fields = resolved_config.get(variable, {}).get("fields", {})
+                range_info = fields.get("range_check")
+                draft_range = range_drafts.get(variable)
+                if draft_range is not None:
+                    if draft_range["use_default"]:
+                        current_range = (
+                            range_info.get("default_value")
+                            if range_info
+                            else None
+                        )
+                    else:
+                        current_range = {
+                            "lower": draft_range.get("lower"),
+                            "upper": draft_range.get("upper"),
+                        }
+                else:
+                    current_range = range_info["value"] if range_info else None
+                    if current_range is None:
+                        current_range = (overrides.get(variable) or {}).get(
+                            "range_check"
+                        )
+
+                draft_windows = exclusion_drafts.get(variable)
+                if draft_windows is not None:
+                    current_windows = draft_windows
+                else:
+                    current_windows = (
+                        (overrides.get(variable) or {}).get("exclude_dates") or []
+                    )
+                return check_settings_differ(
+                    current_range,
+                    current_windows,
+                    applied_ranges.get(variable),
+                    applied_exclusions.get(variable, []),
+                )
+
+            def render_range_row(
+                variable: str,
+                update_group_caption: Callable[[], None],
+            ) -> None:
                 fields = resolved_config.get(variable, {}).get("fields", {})
                 range_info = fields.get("range_check")
                 current = range_info["value"] if range_info else None
@@ -632,21 +723,33 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     )
 
                 state: dict[str, Any] = {"use_default": use_default}
+                range_help = (
+                    "Flags values below the lower bound or above the "
+                    "upper bound. Values equal to either bound are retained."
+                )
+                if applied_ranges is None:
+                    range_help += (
+                        "\n\nApplied range details were not recorded for "
+                        "this dataset."
+                    )
+                elif applied is None:
+                    range_help += (
+                        "\n\nNo range check was applied to the loaded dataset."
+                    )
+                else:
+                    range_help += (
+                        "\n\nApplied to the loaded dataset: "
+                        f"[{applied['lower']}, {applied['upper']}] "
+                        f"({applied['source']})."
+                    )
                 with ui.card().classes("w-full p-2").style(grid_style):
                     with ui.row().classes("items-center no-wrap gap-1"):
                         ui.label("Range check").classes("text-sm whitespace-nowrap")
                         add_help_button(
                             "Range check",
-                            "Flags values below the lower bound or above the "
-                            "upper bound. Values equal to either bound are retained.",
+                            range_help,
+                            tooltip_text="Range check behavior and applied bounds",
                         )
-                    if applied is None:
-                        ui.label("Not recorded").classes("text-xs text-gray-500")
-                    else:
-                        ui.label(
-                            f"[{applied['lower']}, {applied['upper']}] "
-                            f"({applied['source']})"
-                        ).classes("text-xs text-gray-500 whitespace-nowrap")
 
                     with ui.row().classes("w-full items-center no-wrap gap-2"):
                         lower_input = ui.number(
@@ -675,6 +778,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "lower": row_state["lower"].value,
                             "upper": row_state["upper"].value,
                         }
+                        update_group_caption()
 
                     def persist_input_change(
                         _event: Any,
@@ -709,6 +813,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 "lower": lower.value,
                                 "upper": upper.value,
                             }
+                            update_group_caption()
 
                         override_button.on_click(enable_override)
                     else:
@@ -749,17 +854,24 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
                         reset_button.on_click(reset_override)
 
-            def render_applied_exclusion_summary(
+            def applied_exclusion_help(
                 windows: list[dict[str, Any]],
-            ) -> None:
+            ) -> str:
+                description = (
+                    "Bounds are inclusive local times without timezone offsets. "
+                    "A blank bound is unbounded; if both are blank, all dates "
+                    "are excluded."
+                )
                 if applied_exclusions is None:
-                    ui.label("Not recorded").classes("text-xs text-gray-500")
-                    return
+                    return description + (
+                        "\n\nApplied exclusion details were not recorded for "
+                        "this dataset."
+                    )
                 if not windows:
-                    ui.label("No windows").classes("text-xs text-gray-500")
-                    return
+                    return description + (
+                        "\n\nNo date exclusions were applied to the loaded dataset."
+                    )
 
-                count = len(windows)
                 details = []
                 for index, window in enumerate(windows, start=1):
                     start_value = window.get("start")
@@ -779,23 +891,21 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     if comment:
                         detail += f" — {comment}"
                     details.append(detail)
-                with ui.row().classes("items-center no-wrap gap-1"):
-                    ui.label(
-                        f"{count} applied window" + ("" if count == 1 else "s")
-                    ).classes("text-xs text-gray-500")
-                    add_help_button(
-                        "Applied date-exclusion windows",
-                        "\n".join(details),
-                        tooltip_text="View applied window bounds and reasons",
-                    )
+                return (
+                    description
+                    + "\n\nApplied to the loaded dataset:\n"
+                    + "\n".join(details)
+                )
 
             def render_exclusion_rows(
                 variable: str,
                 initial_windows: list[dict[str, Any]],
                 applied_windows: list[dict[str, Any]],
                 source_text: str,
+                update_group_caption: Callable[[], None],
             ) -> None:
                 window_widgets: list[dict[str, Any]] = []
+                date_help = applied_exclusion_help(applied_windows)
 
                 def persist_exclusion_draft(
                     variable_name: str,
@@ -809,6 +919,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         }
                         for item in controls
                     ]
+                    update_group_caption()
 
                 def add_exclusion_window(
                     _event: Any,
@@ -829,11 +940,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             )
                             add_help_button(
                                 "Date exclusions",
-                                "Bounds are inclusive local times without "
-                                "timezone offsets. A blank bound is unbounded; "
-                                "if both are blank, all dates are excluded.",
+                                date_help,
+                                tooltip_text=(
+                                    "Date exclusion behavior and applied windows"
+                                ),
                             )
-                        render_applied_exclusion_summary(applied_windows)
                         ui.label("No exclusion windows").classes(
                             "text-sm text-gray-500"
                         )
@@ -852,14 +963,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             )
                             add_help_button(
                                 "Date exclusions",
-                                "Bounds are inclusive local times without "
-                                "timezone offsets. A blank bound is unbounded; "
-                                "if both are blank, all dates are excluded.",
+                                date_help,
+                                tooltip_text=(
+                                    "Date exclusion behavior and applied windows"
+                                ),
                             )
-                        if window_index == 0:
-                            render_applied_exclusion_summary(applied_windows)
-                        else:
-                            ui.label("")
                         with ui.row().classes(
                             "w-full items-center no-wrap gap-2"
                         ):
@@ -939,16 +1047,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         ui.label("Type").classes(
                             "text-xs font-semibold text-gray-500"
                         )
-                        with ui.row().classes("items-center no-wrap gap-1"):
-                            ui.label("Applied").classes(
-                                "text-xs font-semibold text-gray-500"
-                            )
-                            add_help_button(
-                                "Applied checks",
-                                "These values describe checks used to build the "
-                                "currently loaded dataset. Draft edits do not "
-                                "affect it until an L2 rebuild completes.",
-                            )
                         ui.label("Settings").classes(
                             "text-xs font-semibold text-gray-500"
                         )
@@ -1005,18 +1103,40 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         else:
                             caption_parts.append("No checks configured")
 
-                        with ui.expansion(
+                        base_caption = " · ".join(caption_parts)
+                        indicator_state: dict[str, Any] = {
+                            "variable": variable,
+                            "base_caption": base_caption,
+                            "expansion": None,
+                        }
+
+                        def update_group_caption(
+                            state: dict[str, Any] = indicator_state,
+                        ) -> None:
+                            caption = state["base_caption"]
+                            if variable_settings_differ(state["variable"]):
+                                caption += " · Differs from dataset"
+                            expansion = state["expansion"]
+                            if expansion is not None:
+                                expansion.props(f'caption="{caption}"')
+
+                        if variable_settings_differ(variable):
+                            base_caption += " · Differs from dataset"
+                        expansion = ui.expansion(
                             variable,
-                            caption=" · ".join(caption_parts),
+                            caption=base_caption,
                             value=True,
-                        ).classes("w-full"):
+                        ).classes("w-full")
+                        indicator_state["expansion"] = expansion
+                        with expansion:
                             if has_range:
-                                render_range_row(variable)
+                                render_range_row(variable, update_group_caption)
                             render_exclusion_rows(
                                 variable,
                                 initial_windows,
                                 applied_windows,
                                 source_text,
+                                update_group_caption,
                             )
 
         def save_check_draft() -> bool:

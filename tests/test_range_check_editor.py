@@ -3,6 +3,7 @@
 import unittest
 
 from fluxui.app import (
+    check_settings_differ,
     datetime_local_input_value,
     range_draft_changes,
     selected_check_variables,
@@ -23,6 +24,76 @@ class TestDateTimeLocalInputValue(unittest.TestCase):
             datetime_local_input_value("2025-01-01 10:30:45+08:00"),
             "2025-01-01T10:30:45",
         )
+
+
+class TestAppliedCheckComparison(unittest.TestCase):
+    def test_equivalent_checks_ignore_source_comments_and_window_order(self) -> None:
+        self.assertFalse(
+            check_settings_differ(
+                {"lower": -2, "upper": 30},
+                [
+                    {
+                        "start": "2025-01-01T00:00",
+                        "end": "2025-01-02T12:30:00",
+                        "comment": "updated reason",
+                    },
+                    {"start": "2025-02-01", "end": None},
+                ],
+                {
+                    "lower": -2.0,
+                    "upper": 30.0,
+                    "source": "default",
+                },
+                [
+                    {"start": "2025-02-01T00:00:00", "end": None},
+                    {
+                        "start": "2025-01-01",
+                        "end": "2025-01-02 12:30:00",
+                        "comment": "original reason",
+                    },
+                ],
+            )
+        )
+
+    def test_reports_range_and_exclusion_changes(self) -> None:
+        applied_range = {"lower": -2.0, "upper": 30.0}
+        applied_windows = [{"start": "2025-01-01", "end": "2025-01-02"}]
+
+        self.assertTrue(
+            check_settings_differ(
+                {"lower": -3.0, "upper": 30.0},
+                applied_windows,
+                applied_range,
+                applied_windows,
+            )
+        )
+        self.assertTrue(
+            check_settings_differ(
+                applied_range,
+                [{"start": "2025-01-01", "end": "2025-01-03"}],
+                applied_range,
+                applied_windows,
+            )
+        )
+
+    def test_reports_added_or_removed_checks(self) -> None:
+        self.assertTrue(
+            check_settings_differ(
+                {"lower": -2.0, "upper": 30.0},
+                [],
+                None,
+                [],
+            )
+        )
+        self.assertTrue(
+            check_settings_differ(
+                None,
+                [],
+                None,
+                [{"start": None, "end": None}],
+            )
+        )
+        self.assertFalse(check_settings_differ(None, [], None, []))
 
 
 class TestRangeEditorSelection(unittest.TestCase):
