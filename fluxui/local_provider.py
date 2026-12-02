@@ -315,6 +315,16 @@ class LocalProvider:
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload.get("range_checks")
 
+    def applied_exclude_dates(
+        self, site: str
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """Return date exclusions recorded when this site's L2 file was built."""
+        path = self.processed_dir / f"{site}_L2_variables.json"
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload.get("exclude_dates")
+
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         target = (
             self._working_l2_path(site) if draft else self._operational_l2_path(site)
@@ -454,6 +464,7 @@ class LocalProvider:
         resolved: SiteQCConfig,
     ) -> None:
         range_checks = {}
+        exclude_dates = {}
         for variable, spec in resolved.variables.items():
             if spec.range_check is not None:
                 site_spec = qc.variables.get(variable)
@@ -467,6 +478,10 @@ class LocalProvider:
                     "upper": spec.range_check.upper,
                     "source": source,
                 }
+            if spec.exclude_dates is not None:
+                exclude_dates[variable] = [
+                    window.model_dump(mode="json") for window in spec.exclude_dates
+                ]
         payload = {
             "site": site,
             "processing_level": ds.attrs.get("processing_level", "L2"),
@@ -476,6 +491,7 @@ class LocalProvider:
             "n_records": ds.sizes["time"],
             "variables": variable_metadata(ds),
             "range_checks": range_checks,
+            "exclude_dates": exclude_dates,
         }
         path = self.processed_dir / f"{site}_L2_variables.json"
         path.parent.mkdir(parents=True, exist_ok=True)

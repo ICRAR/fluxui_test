@@ -18,7 +18,7 @@
   and `site_metadata/` within that data root. The config root's
   `operational/<site>.yml` supplies L1 configuration and the site list;
   `operational/L2/<site>.yml` supplies operational L2 configuration.
-- UI range edits are saved to `working/L2/<site>.yml` under the data root.
+- UI L2 check edits are saved to `working/L2/<site>.yml` under the data root.
   An existing working file takes precedence over the operational L2 file for
   UI builds; it is not continuously merged with changes to the operational
   file. Save Draft does not rebuild data; Save & Apply saves and submits an L2
@@ -27,9 +27,10 @@
   even when a working draft exists. Built datasets and applied-range metadata
   are written under the data root's `processed/` directory. Do not commit raw
   data, generated NetCDF files, working drafts, or local site configurations.
-- Keep saved draft bounds distinct from the bounds recorded for the currently
-  built dataset. Resetting a range override removes the site-specific range
-  check without removing unrelated checks; preserve YAML comments when saving.
+- Keep saved draft checks distinct from checks recorded for the currently built
+  dataset. Date-exclusion window bounds are inclusive, and either bound may be
+  omitted. Resetting a range override removes only the site-specific range
+  check; preserve unrelated checks and YAML comments when saving.
 
 ## Data and chart invariants
 

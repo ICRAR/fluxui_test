@@ -175,13 +175,13 @@ The current viewer provides:
 - compact start/end date inputs with on-demand calendar pickers
 - an optional rejected-value overlay from L1
 - a QC-flag summary for the selected date range
-- effective L2 range checks with read-only fluxcore defaults and editable
-  site-specific overrides
-- draft saving and an L2 rebuild to apply range-check changes
+- effective L2 checks with read-only fluxcore range defaults, editable
+  site-specific range overrides, and editable date-exclusion windows
+- draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 
-Other QC editing features, Save/Revert, graph-assisted editing and export
-remain future implementation chunks.
+Other QC editing features, Revert, graph-assisted editing and export remain
+future implementation chunks.
 
 ## Tests
 
@@ -193,8 +193,8 @@ python -m pip install -e '.[test]'
 python -m unittest discover -s tests
 ```
 
-The tests cover the fake and local providers, viewer chart options and
-range-check editing without requiring real data.
+The tests cover the fake and local providers, viewer chart options, range-check
+editing and date-exclusion editing without requiring real data.
 GitHub Actions runs them on pull requests and pushes to any branch, using the
 latest `fluxcore` `main` branch.
 

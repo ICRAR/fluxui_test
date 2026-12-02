@@ -4,30 +4,21 @@ import unittest
 
 from fluxui.app import (
     range_draft_changes,
-    selected_range_check_variables,
+    selected_check_variables,
+    update_exclude_dates,
     update_range_overrides,
 )
 
 
 class TestRangeEditorSelection(unittest.TestCase):
-    def test_only_selected_configured_or_applied_checks_are_listed(self) -> None:
-        resolved = {
-            "Fco2": {"fields": {"range_check": {"value": {"lower": -50, "upper": 50}}}},
-            "Ta_2m": {"fields": {"dependency_check": {"value": ["Ta"]}}},
-        }
-        applied = {"Fe": {"lower": -100, "upper": 600, "source": "default"}}
-
+    def test_selected_variables_are_shown_even_without_existing_checks(self) -> None:
         self.assertEqual(
-            selected_range_check_variables(
-                ["Fco2", "Ta_2m", "Fe"], resolved, applied
-            ),
-            ["Fco2", "Fe"],
+            selected_check_variables(["Fco2", "Fco2", "Ta_2m"]),
+            ["Fco2", "Ta_2m"],
         )
-        self.assertEqual(selected_range_check_variables([], resolved, applied), [])
-        self.assertEqual(
-            selected_range_check_variables("Fco2", resolved, applied), ["Fco2"]
-        )
-        self.assertEqual(selected_range_check_variables(None, resolved, applied), [])
+        self.assertEqual(selected_check_variables("Fco2"), ["Fco2"])
+        self.assertEqual(selected_check_variables([]), [])
+        self.assertEqual(selected_check_variables(None), [])
 
     def test_draft_changes_include_hidden_variable_edits(self) -> None:
         drafts = {
@@ -83,6 +74,69 @@ class TestRangeOverrideUpdates(unittest.TestCase):
         ):
             with self.subTest(bounds=bounds), self.assertRaises(ValueError):
                 update_range_overrides({"Fco2": {}}, {"Fco2": bounds})
+
+
+class TestExcludeDateUpdates(unittest.TestCase):
+    def test_add_multiple_windows_and_normalize_optional_comments(self) -> None:
+        config = {"Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}}
+
+        updated = update_exclude_dates(
+            config,
+            {
+                "Fco2": [
+                    {
+                        "start": "2025-01-01T00:00",
+                        "end": "2025-01-02T12:30",
+                        "comment": "  sensor failure  ",
+                    },
+                    {"start": "", "end": "2025-02-01T00:00", "comment": ""},
+                ]
+            },
+        )
+
+        self.assertEqual(
+            updated,
+            {
+                "Fco2": {
+                    "range_check": {"lower": -40.0, "upper": 40.0},
+                    "exclude_dates": [
+                        {
+                            "start": "2025-01-01 00:00:00",
+                            "end": "2025-01-02 12:30:00",
+                            "comment": "sensor failure",
+                        },
+                        {
+                            "start": None,
+                            "end": "2025-02-01 00:00:00",
+                            "comment": None,
+                        },
+                    ],
+                }
+            },
+        )
+        self.assertNotIn("exclude_dates", config["Fco2"])
+
+    def test_remove_exclusions_preserves_other_checks(self) -> None:
+        config = {
+            "Fco2": {
+                "range_check": {"lower": -40.0, "upper": 40.0},
+                "exclude_dates": [{"start": None, "end": None}],
+            }
+        }
+
+        updated = update_exclude_dates(config, {"Fco2": []})
+
+        self.assertEqual(
+            updated, {"Fco2": {"range_check": config["Fco2"]["range_check"]}}
+        )
+
+    def test_invalid_or_reversed_bounds_are_rejected(self) -> None:
+        for window in (
+            {"start": "not-a-date", "end": None},
+            {"start": "2025-02-01", "end": "2025-01-01"},
+        ):
+            with self.subTest(window=window), self.assertRaises(ValueError):
+                update_exclude_dates({"Fco2": {}}, {"Fco2": [window]})
 
 
 if __name__ == "__main__":

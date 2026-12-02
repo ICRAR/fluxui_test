@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -13,6 +14,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from fluxcore.services.metadata.qc_config_schema import (
+    ExcludeDatesSpec,
     RangeCheckSpec,
     SiteQCConfig,
     VariableQCSpec,
@@ -41,6 +43,10 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(range_check["value"], cfg["Fco2"]["range_check"])
 
     def test_submit_and_status(self) -> None:
+        exclusions = [{"start": "2025-01-01", "end": None, "comment": "bad period"}]
+        self.provider.save_l2_config(
+            "TestSite", {"Fco2": {"exclude_dates": exclusions}}
+        )
         job_id = self.provider.submit_run("TestSite", "L2", "build")
         status = self.provider.job_status(job_id)
         self.assertEqual(status["status"], "done")
@@ -49,6 +55,16 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(
             self.provider.applied_range_checks("TestSite"),
             {"Fco2": {"lower": -2.0, "upper": 30.0, "source": "default"}},
+        )
+        self.assertEqual(
+            self.provider.applied_exclude_dates("TestSite"),
+            {"Fco2": exclusions},
+        )
+        self.assertEqual(
+            self.provider.resolved_l2_config("TestSite")["Fco2"]["fields"][
+                "exclude_dates"
+            ]["value"],
+            exclusions,
         )
 
     def test_open_dataset(self) -> None:
@@ -298,7 +314,14 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 site_name="TestSite",
                 variables={
                     "Fco2": VariableQCSpec(
-                        range_check=RangeCheckSpec(lower=-1.0, upper=25.0)
+                        range_check=RangeCheckSpec(lower=-1.0, upper=25.0),
+                        exclude_dates=[
+                            ExcludeDatesSpec(
+                                start=datetime(2025, 1, 1),
+                                end=datetime(2025, 1, 2, 12, 30),
+                                comment="sensor failure",
+                            )
+                        ],
                     )
                 },
             )
@@ -306,7 +329,14 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 site_name="TestSite",
                 variables={
                     "Fco2": VariableQCSpec(
-                        range_check=RangeCheckSpec(lower=-1.0, upper=25.0)
+                        range_check=RangeCheckSpec(lower=-1.0, upper=25.0),
+                        exclude_dates=[
+                            ExcludeDatesSpec(
+                                start=datetime(2025, 1, 1),
+                                end=datetime(2025, 1, 2, 12, 30),
+                                comment="sensor failure",
+                            )
+                        ],
                     ),
                     "Fe": VariableQCSpec(
                         range_check=RangeCheckSpec(lower=-100.0, upper=600.0)
@@ -321,17 +351,31 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 "Fe": {"lower": -100.0, "upper": 600.0, "source": "default"},
             }
             self.assertEqual(provider.applied_range_checks("TestSite"), expected)
+            expected_exclusions = {
+                "Fco2": [
+                    {
+                        "start": "2025-01-01T00:00:00",
+                        "end": "2025-01-02T12:30:00",
+                        "comment": "sensor failure",
+                    }
+                ]
+            }
+            self.assertEqual(
+                provider.applied_exclude_dates("TestSite"), expected_exclusions
+            )
             metadata = json.loads(
                 (root / "processed" / "TestSite_L2_variables.json").read_text(
                     encoding="utf-8"
                 )
             )
             self.assertEqual(metadata["range_checks"], expected)
+            self.assertEqual(metadata["exclude_dates"], expected_exclusions)
 
     def test_applied_range_checks_are_unknown_without_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             provider = LocalProvider(data_root=tmp)
             self.assertIsNone(provider.applied_range_checks("TestSite"))
+            self.assertIsNone(provider.applied_exclude_dates("TestSite"))
 
 
 class TestLocalProviderRoots(unittest.TestCase):

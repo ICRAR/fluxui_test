@@ -19,6 +19,7 @@ class FakeProvider:
         self.config: dict[str, Any] = {}
         self.jobs: dict[str, dict[str, Any]] = {}
         self._applied_ranges: dict[str, dict[str, Any]] | None = None
+        self._applied_exclusions: dict[str, list[dict[str, Any]]] | None = None
 
     def list_sites(self) -> list[str]:
         return ["TestSite"]
@@ -29,15 +30,19 @@ class FakeProvider:
     def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
         default_range = {"lower": -2.0, "upper": 30.0}
         site_range = self.config.get("Fco2", {}).get("range_check")
+        fields: dict[str, dict[str, Any]] = {
+            "range_check": {
+                "value": site_range or default_range,
+                "source": "site" if site_range else "default",
+                "default_value": default_range,
+            }
+        }
+        exclusions = self.config.get("Fco2", {}).get("exclude_dates")
+        if exclusions:
+            fields["exclude_dates"] = {"value": exclusions, "source": "site"}
         return {
             "Fco2": {
-                "fields": {
-                    "range_check": {
-                        "value": site_range or default_range,
-                        "source": "site" if site_range else "default",
-                        "default_value": default_range,
-                    }
-                }
+                "fields": fields
             }
         }
 
@@ -45,6 +50,16 @@ class FakeProvider:
         if self._applied_ranges is None:
             return None
         return {name: dict(spec) for name, spec in self._applied_ranges.items()}
+
+    def applied_exclude_dates(
+        self, site: str
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        if self._applied_exclusions is None:
+            return None
+        return {
+            name: [dict(window) for window in windows]
+            for name, windows in self._applied_exclusions.items()
+        }
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         self.config = dict(cfg)
@@ -70,6 +85,11 @@ class FakeProvider:
                 if "range_check" in self.config.get("Fco2", {})
                 else "default",
             }
+        }
+        self._applied_exclusions = {
+            variable: [dict(window) for window in spec["exclude_dates"]]
+            for variable, spec in self.config.items()
+            if spec.get("exclude_dates")
         }
         return job_id
 
