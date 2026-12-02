@@ -404,17 +404,24 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 color: #111111;
                 background: #ffffff;
               }
-              .q-page-container, .q-page {
+              .q-page-container {
                 height: 100dvh !important;
                 max-height: 100dvh !important;
                 min-height: 0 !important;
                 overflow: hidden !important;
                 padding: 0 !important;
+                padding-top: 64px !important;
+              }
+              .q-page {
+                height: calc(100dvh - 64px) !important;
+                max-height: calc(100dvh - 64px) !important;
+                min-height: 0 !important;
+                overflow: hidden !important;
+                padding: 0 !important;
               }
               .nicegui-content {
-                height: calc(100dvh - 64px) !important;
+                height: 100% !important;
                 min-height: 0 !important;
-                margin-top: 64px;
                 overflow: hidden !important;
                 padding: 0 !important;
               }
@@ -608,7 +615,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "Applied bounds describe the loaded dataset; drafts "
                             "apply after an L2 run."
                         ).classes("text-xs text-gray-500")
-                    range_collapse_button = ui.button(icon="close_fullscreen").props(
+                    range_collapse_button = ui.button(icon="expand_more").props(
                         "flat dense round"
                     ).style(f"color: {TERRACOTTA_CLAY} !important;").tooltip(
                         "Collapse range checks"
@@ -637,17 +644,18 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     range_job_status = ui.label().classes("text-sm")
 
         def toggle_left_pane() -> None:
-            collapsed = main_workspace.value is not None and main_workspace.value < 1
-            controls_pane.style(
-                add="min-width: 310px" if collapsed else None,
-                remove="min-width" if not collapsed else None,
+            next_value, next_limits = splitter_toggle_state(
+                main_workspace.value, 310, (310, 700)
             )
-            main_workspace.props["limits"] = [310, 700] if collapsed else [0, 700]
-            main_workspace.set_value(310 if collapsed else 0)
-            controls_edge_tab.set_visibility(not collapsed)
+            controls_pane.style["min-width"] = (
+                "310px" if next_value > 0 else "0"
+            )
+            main_workspace.props["limits"] = next_limits
+            main_workspace.set_value(next_value)
+            controls_edge_tab.set_visibility(next_value == 0)
             plot_area.classes(
-                add=None if collapsed else "pl-8",
-                remove="pl-8" if collapsed else None,
+                add="pl-8" if next_value == 0 else None,
+                remove="pl-8" if next_value > 0 else None,
             )
 
         def toggle_bottom_pane() -> None:
