@@ -35,6 +35,11 @@ FLAG_MEANINGS = {
     24: "MAD filter",
 }
 GOOD_CODES = (0, 10)
+SILVER = "#C4BBAF"
+TAUPE = "#A5978B"
+MAUVE_BARK = "#5C4742"
+TERRACOTTA_CLAY = "#8D5B4C"
+ESPRESSO = "#5A2A27"
 
 
 def variable_metadata(ds: xr.Dataset) -> dict[str, dict[str, Any]]:
@@ -125,7 +130,9 @@ def range_draft_changes(
 def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     start_ts = pd.Timestamp(start)
     end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
-    return ds.isel(time=(ds["time"] >= start_ts) & (ds["time"] < end_ts))
+    times = pd.DatetimeIndex(ds["time"].to_numpy())
+    mask = (times >= start_ts) & (times < end_ts)
+    return ds.isel(time=np.asarray(mask))
 
 
 def build_chart_options(
@@ -167,7 +174,8 @@ def build_chart_options(
                 "showSymbol": False,
                 "sampling": "lttb",
                 "connectNulls": False,
-                "lineStyle": {"width": 1.5},
+                "lineStyle": {"width": 1.5, "color": TERRACOTTA_CLAY},
+                "itemStyle": {"color": TERRACOTTA_CLAY},
                 "data": data,
             }
         )
@@ -327,87 +335,279 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         time_step = int(l2.attrs.get("time_step", 30))
         level = l2.attrs.get("processing_level", "L2")
 
-        with ui.header().classes("items-center justify-between"):
+        ui.add_head_html(
+            """
+            <style>
+              :root {
+                --q-primary: #8D5B4C !important;
+              }
+              html, body, #q-app, .q-layout {
+                height: 100dvh;
+                max-height: 100dvh;
+                overflow: hidden !important;
+                color: #111111;
+                background: #ffffff;
+              }
+              .q-page-container, .q-page {
+                height: 100dvh !important;
+                max-height: 100dvh !important;
+                min-height: 0 !important;
+                overflow: hidden !important;
+                padding: 0 !important;
+              }
+              .nicegui-content {
+                height: calc(100dvh - 64px) !important;
+                min-height: 0 !important;
+                margin-top: 64px;
+                overflow: hidden !important;
+                padding: 0 !important;
+              }
+              button.q-btn.fluxui-primary-button {
+                background: #8D5B4C !important;
+                color: #ffffff !important;
+              }
+              button.q-btn.fluxui-primary-button:hover {
+                background: #5A2A27 !important;
+              }
+              .q-splitter__separator {
+                color: #5C4742;
+              }
+              button.q-btn.bg-primary {
+                background: #8D5B4C !important;
+              }
+              button.q-btn.text-primary {
+                color: #8D5B4C !important;
+              }
+              .q-btn--outline .q-focus-helper,
+              .q-btn--outline .q-btn__content {
+                color: #8D5B4C;
+              }
+              .q-checkbox__inner--truthy,
+              .q-checkbox__inner--indet {
+                color: #8D5B4C;
+              }
+              .q-table thead th {
+                color: #5C4742;
+                background: #C4BBAF !important;
+              }
+            </style>
+            """
+        )
+
+        with ui.header().classes("items-center justify-between").style(
+            f"height: 64px; display: flex; align-items: center; "
+            "padding-top: 0; padding-bottom: 0; "
+            f"background: {ESPRESSO}; color: #ffffff;"
+        ):
             with ui.column().classes("gap-0"):
                 ui.label(f"{site} {level} time series").classes("text-2xl font-bold")
                 ui.label(
                     f"{level} · {l2.sizes['time']} records · "
                     f"{min_date} → {max_date} · {time_step}-minute timestep"
-                ).classes("text-sm text-gray-400")
-            ui.label("NiceGUI + ECharts demo").classes("text-sm text-gray-400")
+                ).classes("text-sm text-white opacity-70")
+            ui.label("NiceGUI + ECharts demo").classes(
+                "text-sm text-white opacity-70"
+            )
 
-        with ui.row().classes("w-full no-wrap gap-4"):
-            with ui.card().classes("w-[380px] shrink-0"):
-                ui.label("Controls").classes("text-lg font-semibold")
-                var_select = ui.select(
-                    options=variable_options(meta),
-                    value=default_var,
-                    label="Variable",
-                ).classes("w-full")
-                ui.label("Date range").classes("text-sm text-gray-500")
-                with ui.row().classes("w-full no-wrap gap-2"):
-                    with ui.input(label="Start", value=default_start) as start_date:
-                        with start_date.add_slot("append"):
-                            ui.icon("event").classes("cursor-pointer").on(
-                                "click", lambda: start_menu.open()
-                            )
-                        with ui.menu() as start_menu:
-                            ui.date().bind_value(start_date)
-                    with ui.input(label="End", value=max_date) as end_date:
-                        with end_date.add_slot("append"):
-                            ui.icon("event").classes("cursor-pointer").on(
-                                "click", lambda: end_menu.open()
-                            )
-                        with ui.menu() as end_menu:
-                            ui.date().bind_value(end_date)
-                show_flagged = ui.checkbox(
-                    "Show QC-flagged values from L1", value=False
-                ).classes("text-sm")
-                update_button = ui.button("Update plot").classes("w-full")
-
-                ui.separator()
-                ui.label("QC summary for the selected range").classes(
-                    "text-sm font-semibold"
+        workspace = ui.splitter(
+            horizontal=True, reverse=True, value=250, limits=(250, 600)
+        ).props("unit=px").classes("w-full h-full").style(
+            "height: 100%; min-height: 0;"
+        )
+        with workspace.before:
+            main_workspace = ui.splitter(
+                value=310, limits=(310, 700)
+            ).props("unit=px").classes("w-full h-full")
+            with main_workspace.before:
+                controls_pane = ui.column().classes(
+                    "w-full h-full gap-0 border-r-2"
+                ).style(
+                    f"border-color: {TERRACOTTA_CLAY}; "
+                    f"background: linear-gradient(180deg, #ffffff 0%, {SILVER} 180%); "
+                    "min-width: 310px;"
                 )
-                summary_table = ui.table(
-                    columns=[
-                        {"name": "variable", "label": "Variable", "field": "variable"},
-                        {"name": "records", "label": "Records", "field": "records"},
-                        {"name": "flagged", "label": "Flagged", "field": "flagged"},
-                        {"name": "flagged_pct", "label": "%", "field": "flagged_pct"},
-                    ],
-                    rows=[],
-                    row_key="variable",
-                ).classes("w-full text-xs")
+                with controls_pane:
+                    with ui.row().classes(
+                        "w-full items-center justify-between p-3 border-b"
+                    ):
+                        ui.label("Controls").classes("text-lg font-semibold")
+                        controls_close_button = ui.button(icon="chevron_left").props(
+                            "flat dense round"
+                        ).style(
+                            f"color: {TERRACOTTA_CLAY} !important;"
+                        ).tooltip("Close controls")
+                    with ui.column().classes(
+                        "w-full flex-1 gap-3 overflow-y-auto py-3 pl-3 pr-4"
+                    ).style("overflow-x: auto; min-width: 260px;"):
+                        var_select = ui.select(
+                            options=variable_options(meta),
+                            value=default_var,
+                            label="Variable",
+                        ).classes("w-full")
+                        ui.label("Date range").classes("text-sm text-gray-500")
+                        with ui.row().classes("w-full no-wrap gap-2"):
+                            with ui.input(
+                                label="Start", value=default_start
+                            ) as start_date:
+                                with start_date.add_slot("append"):
+                                    ui.icon("event").classes("cursor-pointer").on(
+                                        "click", lambda: start_menu.open()
+                                    )
+                                with ui.menu() as start_menu:
+                                    ui.date().bind_value(start_date)
+                            with ui.input(label="End", value=max_date) as end_date:
+                                with end_date.add_slot("append"):
+                                    ui.icon("event").classes("cursor-pointer").on(
+                                        "click", lambda: end_menu.open()
+                                    )
+                                with ui.menu() as end_menu:
+                                    ui.date().bind_value(end_date)
+                        show_flagged = ui.checkbox(
+                            "Show QC-flagged values from L1", value=False
+                        ).classes("text-sm")
+                        update_button = ui.button("Update plot").classes(
+                            "w-full fluxui-primary-button"
+                        ).style(
+                            f"background: {TERRACOTTA_CLAY} !important; "
+                            "color: #ffffff !important;"
+                        )
 
-                ui.label(
-                    "Flag codes: "
-                    + ", ".join(
-                        f"{code}={label}" for code, label in FLAG_MEANINGS.items()
+                        ui.separator()
+                        ui.label("QC summary for the selected range").classes(
+                            "text-sm font-semibold"
+                        )
+                        summary_table = ui.table(
+                            columns=[
+                                {
+                                    "name": "variable",
+                                    "label": "Variable",
+                                    "field": "variable",
+                                },
+                                {
+                                    "name": "records",
+                                    "label": "Records",
+                                    "field": "records",
+                                },
+                                {
+                                    "name": "flagged",
+                                    "label": "Flagged",
+                                    "field": "flagged",
+                                },
+                                {
+                                    "name": "flagged_pct",
+                                    "label": "%",
+                                    "field": "flagged_pct",
+                                },
+                            ],
+                            rows=[],
+                            row_key="variable",
+                        ).classes("w-full text-xs")
+
+                        ui.label(
+                            "Flag codes: "
+                            + ", ".join(
+                                f"{code}={label}"
+                                for code, label in FLAG_MEANINGS.items()
+                            )
+                        ).classes("text-xs text-gray-500")
+
+            with main_workspace.after:
+                with ui.column().classes(
+                    "w-full h-full gap-0 min-w-0 bg-white relative"
+                ):
+                    plot_area = ui.column().classes(
+                        "w-full flex-1 min-h-0 overflow-hidden"
                     )
-                ).classes("text-xs text-gray-500")
+                    controls_edge_tab = ui.button("Controls").props(
+                        "dense flat unelevated no-caps"
+                    ).classes("absolute z-10 rounded-r border-r-2").style(
+                        "left: 0; top: 5px; height: 96px; width: 32px; "
+                        f"background: {SILVER}; color: {MAUVE_BARK}; "
+                        f"color: {MAUVE_BARK} !important; "
+                        f"border-color: {MAUVE_BARK}; "
+                        "writing-mode: vertical-rl; text-orientation: mixed;"
+                    )
+                    config_edge_tab = ui.button("Config").props(
+                        "dense flat unelevated no-caps"
+                    ).classes("absolute z-10 rounded-t border-t-2").style(
+                        "left: 5px; bottom: 0; width: 96px; height: 32px; "
+                        f"background: {SILVER}; color: {MAUVE_BARK}; "
+                        f"color: {MAUVE_BARK} !important; "
+                        f"border-color: {MAUVE_BARK};"
+                    )
 
-            with ui.card().classes("flex-1 min-w-0"):
-                plot_area = ui.column().classes("w-full")
-                ui.label(
-                    "Line series show L2 values (QC-flagged records are masked to "
-                    "NaN). Red points, when enabled, show the pre-QC L1 values that "
-                    "L2 rejected."
-                ).classes("text-xs text-gray-500")
-                ui.separator()
-                ui.label("L2 range checks").classes("text-lg font-semibold")
-                ui.label(
-                    "Applied bounds describe the loaded dataset. Draft bounds take "
-                    "effect after an L2 run."
-                ).classes("text-xs text-gray-500")
-                applied_status = ui.label().classes("text-sm text-gray-500")
-                range_editor = ui.column().classes(
-                    "w-full gap-2 overflow-x-auto"
+        with workspace.after:
+            with ui.column().classes("w-full h-full gap-0 border-t-2").style(
+                f"border-color: {TERRACOTTA_CLAY}; "
+                f"background: linear-gradient(180deg, #ffffff 0%, {SILVER} 180%);"
+            ):
+                with ui.row().classes(
+                    "w-full items-center justify-between gap-2 p-2 border-b"
+                ):
+                    with ui.row().classes("items-center gap-2"):
+                        ui.label("Config").classes("text-lg font-semibold")
+                        ui.label(
+                            "Applied bounds describe the loaded dataset; drafts "
+                            "apply after an L2 run."
+                        ).classes("text-xs text-gray-500")
+                    range_collapse_button = ui.button(icon="close_fullscreen").props(
+                        "flat dense round"
+                    ).style(f"color: {TERRACOTTA_CLAY} !important;").tooltip(
+                        "Collapse range checks"
+                    )
+                applied_status = ui.label().classes(
+                    "text-sm text-gray-500 px-2 pt-2"
                 )
-                with ui.row().classes("w-full"):
-                    save_ranges_button = ui.button("Save draft")
-                    apply_ranges_button = ui.button("Save & apply")
-                range_job_status = ui.label().classes("text-sm")
+                range_editor = ui.column().classes(
+                    "w-full flex-1 gap-2 overflow-auto p-2"
+                ).style("min-height: 0;")
+                with ui.row().classes(
+                    "w-full items-center gap-2 border-t p-2"
+                ):
+                    save_ranges_button = ui.button("Save draft").props(
+                        "outline"
+                    ).style(
+                        f"color: {TERRACOTTA_CLAY} !important; "
+                        f"border-color: {TERRACOTTA_CLAY};"
+                    )
+                    apply_ranges_button = ui.button("Save & apply").classes(
+                        "fluxui-primary-button"
+                    ).style(
+                        f"background: {TERRACOTTA_CLAY} !important; "
+                        "color: #ffffff !important;"
+                    )
+                    range_job_status = ui.label().classes("text-sm")
+
+        def toggle_left_pane() -> None:
+            collapsed = main_workspace.value is not None and main_workspace.value < 1
+            controls_pane.style(
+                add="min-width: 310px" if collapsed else None,
+                remove="min-width" if not collapsed else None,
+            )
+            main_workspace.props["limits"] = [310, 700] if collapsed else [0, 700]
+            main_workspace.set_value(310 if collapsed else 0)
+            controls_edge_tab.set_visibility(not collapsed)
+            plot_area.classes(
+                add=None if collapsed else "pl-8",
+                remove="pl-8" if collapsed else None,
+            )
+
+        def toggle_bottom_pane() -> None:
+            collapsed = workspace.value is not None and workspace.value < 1
+            workspace.props["limits"] = [250, 600] if collapsed else [0, 600]
+            workspace.set_value(250 if collapsed else 0)
+            config_edge_tab.set_visibility(not collapsed)
+            plot_area.classes(
+                add=None if collapsed else "pb-8",
+                remove="pb-8" if collapsed else None,
+            )
+
+        controls_close_button.on_click(toggle_left_pane)
+        controls_edge_tab.on_click(toggle_left_pane)
+        config_edge_tab.on_click(toggle_bottom_pane)
+        range_collapse_button.on_click(toggle_bottom_pane)
+        controls_edge_tab.set_visibility(False)
+        config_edge_tab.set_visibility(False)
 
         resolved_config = provider.resolved_l2_config(site)
         applied_ranges = provider.applied_range_checks(site)
@@ -572,7 +772,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         if state["use_default"]:
                             override_button = ui.button(
                                 "Override for site"
-                            ).props("dense").classes("w-full")
+                            ).props("dense").classes("w-full").style(
+                                f"background: {TERRACOTTA_CLAY} !important; "
+                                "color: #ffffff !important;"
+                            )
 
                             def enable_override(
                                 _event: Any,
@@ -601,7 +804,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 "Use Fluxcore default"
                                 if default is not None
                                 else "Remove site override"
-                            ).props("dense").classes("w-full")
+                            ).props("dense").classes("w-full").style(
+                                f"background: {TERRACOTTA_CLAY} !important; "
+                                "color: #ffffff !important;"
+                            )
 
                             def reset_override(
                                 _event: Any,
@@ -731,7 +937,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             )
             plot_area.clear()
             with plot_area:
-                ui.echart(options).classes("w-full").style("height: 62vh")
+                ui.echart(options).classes("w-full h-full").style(
+                    "min-height: 320px;"
+                )
 
             summary_table.rows = summary_rows(l2, [variable], start, end)
             summary_table.update()
