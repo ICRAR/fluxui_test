@@ -647,12 +647,19 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 background: color-mix(in srgb, #A5978B 72%, white);
                 color: #5C4742;
               }
+              .compact-check-group .q-item__label {
+                max-width: 170px;
+                overflow: hidden;
+                white-space: nowrap;
+                text-overflow: ellipsis;
+              }
               .compact-check-group .q-item__label--caption {
                 position: absolute;
-                left: 226px;
+                left: 307px;
                 top: 50%;
                 transform: translateY(-50%);
-                margin-top: 0;
+                max-width: none;
+                overflow: visible;
                 color: #5C4742;
                 font-size: 12px;
                 font-weight: 500;
@@ -954,7 +961,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             variables = selected_check_variables(selected)
             grid_style = (
                 "min-width: 1080px; display: grid; "
-                "grid-template-columns: 207px minmax(30rem, 1fr) 181px 123px; "
+                "grid-template-columns: 287px minmax(30rem, 1fr) 181px 123px; "
                 "align-items: center; column-gap: 8px;"
             )
 
@@ -1391,7 +1398,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "w-full items-center shrink-0"
                         ).style(
                             f"{grid_style} min-height: 34px; padding-left: 12px; "
-                            f"background: {TAUPE}; "
+                            "background: #ffffff; "
                             f"border-bottom: 1px solid {MAUVE_BARK}; "
                             f"color: {MAUVE_BARK};"
                         ):
@@ -1454,6 +1461,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     caption_parts.append("No checks configured")
 
                                 base_caption = " · ".join(caption_parts)
+                                display_name = (
+                                    f"{meta.get(variable, {}).get(
+                                        'long_name', variable
+                                    )}"
+                                    f" ({meta.get(variable, {}).get('units', '')})"
+                                )
                                 indicator_state: dict[str, Any] = {
                                     "variable": variable,
                                     "base_caption": base_caption,
@@ -1473,7 +1486,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 if variable_settings_differ(variable):
                                     base_caption += " · Differs from dataset"
                                 expansion = ui.expansion(
-                                    variable,
+                                    display_name,
                                     caption=base_caption,
                                     value=True,
                                 ).classes(
