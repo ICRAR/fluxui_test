@@ -77,7 +77,7 @@ class ChartOptions(TypedDict):
     grid: dict[str, int]
     xAxis: _XAxisOptions
     yAxis: _YAxisOptions
-    dataZoom: list[dict[str, str | int]]
+    dataZoom: list[dict[str, Any]]
     series: list[_LineSeries | _ScatterSeries]
 
 
@@ -263,7 +263,9 @@ def add_help_button(
         ui.label(description).classes("whitespace-pre-line")
         ui.button("Close", on_click=dialog.close)
 
-    button = ui.button(icon="info_outline").props("flat round dense")
+    button = ui.button(icon="info_outline").props("flat round dense").style(
+        f"color: {TERRACOTTA_CLAY} !important;"
+    )
     button.props(f'aria-label="{title} help"')
     button.tooltip(tooltip_text or description)
     button.on_click(dialog.open)
@@ -274,7 +276,9 @@ def add_action_button(icon: str, label: str) -> Any:
     button = (
         ui.button(icon=icon)
         .props("flat round dense")
-        .style("justify-self: start")
+        .style(
+            f"justify-self: start; color: {TERRACOTTA_CLAY} !important;"
+        )
     )
     button.props(f'aria-label="{label}"')
     button.tooltip(label)
@@ -440,7 +444,23 @@ def build_chart_options(
         "yAxis": y_axis,
         "dataZoom": [
             {"type": "inside", "start": 0, "end": 100},
-            {"type": "slider", "start": 0, "end": 100},
+            {
+                "type": "slider",
+                "start": 0,
+                "end": 100,
+                "backgroundColor": SILVER,
+                "borderColor": TAUPE,
+                "fillerColor": "rgba(141, 91, 76, 0.32)",
+                "handleStyle": {
+                    "color": TERRACOTTA_CLAY,
+                    "borderColor": ESPRESSO,
+                },
+                "moveHandleStyle": {"color": TERRACOTTA_CLAY},
+                "selectedDataBackground": {
+                    "lineStyle": {"color": TERRACOTTA_CLAY},
+                    "areaStyle": {"color": "rgba(141, 91, 76, 0.18)"},
+                },
+            },
         ],
         "series": series,
     }
@@ -582,9 +602,114 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
               .q-checkbox__inner--indet {
                 color: #8D5B4C;
               }
+              input[type="date"]::-webkit-calendar-picker-indicator,
+              input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+                filter: invert(39%) sepia(15%) saturate(1166%)
+                  hue-rotate(328deg) brightness(91%) contrast(87%);
+                cursor: pointer;
+              }
               .q-table thead th {
                 color: #5C4742;
                 background: #C4BBAF !important;
+              }
+              .qc-summary-table .q-table th,
+              .qc-summary-table .q-table td {
+                padding: 3px 4px;
+                font-size: 11px;
+              }
+              .qc-summary-table .q-table th:nth-child(1),
+              .qc-summary-table .q-table td:nth-child(1) {
+                width: 34%;
+              }
+              .qc-summary-table .q-table th,
+              .qc-summary-table .q-table td:not(:first-child) {
+                text-align: left;
+                white-space: nowrap;
+              }
+              .qc-summary-table .q-table td:first-child {
+                text-align: left !important;
+              }
+              .qc-summary-table .q-table th:first-child {
+                text-align: left !important;
+              }
+              .compact-check-group {
+                overflow: visible;
+                position: relative;
+                z-index: 0;
+                isolation: isolate;
+              }
+              .compact-check-group
+                > .q-expansion-item__container
+                > .q-item {
+                min-height: 36px;
+                padding: 2px 12px;
+                position: relative;
+                background: color-mix(in srgb, #A5978B 72%, white);
+                color: #5C4742;
+              }
+              .compact-check-group .q-item__label--caption {
+                position: absolute;
+                left: 226px;
+                top: 50%;
+                transform: translateY(-50%);
+                margin-top: 0;
+                color: #5C4742;
+                font-size: 12px;
+                font-weight: 500;
+                line-height: 20px;
+              }
+              .compact-check-group .q-field--dense .q-field__control,
+              .compact-check-group .q-field--dense .q-field__marginal {
+                height: 34px;
+                min-height: 34px;
+              }
+              .compact-check-group .q-card {
+                box-shadow: none;
+                border: 0 !important;
+                border-radius: 0 !important;
+                width: calc(100% - 2px);
+                margin: 0 1px;
+                box-sizing: border-box;
+                background: color-mix(in srgb, #C4BBAF 52%, white) !important;
+                margin-left: 1px !important;
+                margin-right: 1px !important;
+              }
+              .compact-check-group .q-card:nth-of-type(even) {
+                background: color-mix(in srgb, #A5978B 43%, white) !important;
+              }
+              .compact-check-group .q-btn--round.q-btn--dense {
+                width: 28px;
+                min-width: 28px;
+                height: 28px;
+                min-height: 28px;
+                padding: 0;
+              }
+              .compact-check-group .q-expansion-item__content {
+                padding-top: 0 !important;
+              }
+              .compact-check-group .nicegui-expansion-content {
+                padding: 0 !important;
+                gap: 0 !important;
+              }
+              .compact-check-group .q-item__section--side:last-child {
+                order: -1;
+                padding-left: 0;
+                padding-right: 8px;
+                width: 32px;
+                min-width: 32px;
+              }
+              .compact-check-group .q-card > .row:first-child {
+                padding-left: 32px;
+              }
+              .compact-check-group .q-card > div:first-child {
+                padding-left: 32px;
+                min-width: 0;
+                overflow: hidden;
+                white-space: nowrap;
+                text-overflow: ellipsis;
+              }
+              .compact-check-group .config-input .q-field__label {
+                padding-bottom: 3px;
               }
             </style>
             """
@@ -601,9 +726,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     f"{level} · {l2.sizes['time']} records · "
                     f"{min_date} → {max_date} · {time_step}-minute timestep"
                 ).classes("text-sm text-white opacity-70")
-            ui.label("NiceGUI + ECharts demo").classes(
-                "text-sm text-white opacity-70"
-            )
+            with ui.row().classes("items-center gap-3"):
+                range_job_status = ui.label().classes(
+                    "text-sm text-white opacity-80"
+                )
+                apply_ranges_button = ui.button("Save & Run").classes(
+                    "fluxui-primary-button"
+                ).style(
+                    f"background: {TERRACOTTA_CLAY} !important; "
+                    "color: #ffffff !important;"
+                )
 
         # reverse=True makes the value control workspace.after (Config), so
         # zero hides Config and expands the graph rather than the other way around.
@@ -648,16 +780,20 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 label="Start", value=default_start
                             ) as start_date:
                                 with start_date.add_slot("append"):
-                                    ui.icon("event").classes("cursor-pointer").on(
-                                        "click", lambda: start_menu.open()
-                                    )
+                                    ui.icon("event").classes(
+                                        "cursor-pointer"
+                                    ).style(
+                                        f"color: {TERRACOTTA_CLAY};"
+                                    ).on("click", lambda: start_menu.open())
                                 with ui.menu() as start_menu:
                                     ui.date().bind_value(start_date)
                             with ui.input(label="End", value=max_date) as end_date:
                                 with end_date.add_slot("append"):
-                                    ui.icon("event").classes("cursor-pointer").on(
-                                        "click", lambda: end_menu.open()
-                                    )
+                                    ui.icon("event").classes(
+                                        "cursor-pointer"
+                                    ).style(
+                                        f"color: {TERRACOTTA_CLAY};"
+                                    ).on("click", lambda: end_menu.open())
                                 with ui.menu() as end_menu:
                                     ui.date().bind_value(end_date)
                         show_flagged = ui.checkbox(
@@ -693,7 +829,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             ],
                             rows=[],
                             row_key="variable",
-                        ).classes("w-full text-xs")
+                        ).props(
+                            'table-header-class="bg-grey-2 text-grey-8" '
+                            "dense flat"
+                        ).classes("w-full text-xs qc-summary-table").style(
+                            "max-width: 100%;"
+                        )
 
             with main_workspace.after:
                 with ui.column().classes(
@@ -726,8 +867,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     )
 
                     ui.icon("info_outline").classes(
-                        "absolute z-10 top-2 left-3 cursor-help text-gray-500"
-                    ).tooltip(
+                        "absolute z-10 top-2 left-3 cursor-help"
+                    ).style(f"color: {TERRACOTTA_CLAY};").tooltip(
                         "Line series show L2 values (QC-flagged records are masked "
                         "to NaN). Red points, when enabled, show the pre-QC L1 "
                         "values that L2 rejected."
@@ -752,24 +893,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     "text-sm text-gray-500 px-2 pt-2"
                 )
                 checks_editor = ui.column().classes(
-                    "w-full flex-1 gap-2 overflow-auto p-2"
+                    "w-full flex-1 min-h-0 overflow-x-auto overflow-y-hidden "
+                    "gap-0 isolate"
                 ).style("min-height: 0;")
-                with ui.row().classes(
-                    "w-full items-center gap-2 border-t p-2"
-                ):
-                    save_ranges_button = ui.button("Save draft").props(
-                        "outline"
-                    ).style(
-                        f"color: {TERRACOTTA_CLAY} !important; "
-                        f"border-color: {TERRACOTTA_CLAY};"
-                    )
-                    apply_ranges_button = ui.button("Save & apply").classes(
-                        "fluxui-primary-button"
-                    ).style(
-                        f"background: {TERRACOTTA_CLAY} !important; "
-                        "color: #ffffff !important;"
-                    )
-                    range_job_status = ui.label().classes("text-sm")
 
         def toggle_left_pane() -> None:
             next_value, next_limits = splitter_toggle_state(
@@ -828,9 +954,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             variables = selected_check_variables(selected)
             grid_style = (
                 "min-width: 1080px; display: grid; "
-                "grid-template-columns: minmax(8rem, 1fr) "
-                "minmax(36rem, 3fr) minmax(7rem, 0.9fr) "
-                "minmax(12rem, 1.3fr); "
+                "grid-template-columns: 207px minmax(30rem, 1fr) 181px 123px; "
                 "align-items: center; column-gap: 8px;"
             )
 
@@ -949,7 +1073,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"[{applied['lower']}, {applied['upper']}] "
                         f"({applied['source']})."
                     )
-                with ui.card().classes("w-full p-2").style(grid_style):
+                with ui.card().classes("w-full px-2 py-1").style(
+                    f"{grid_style} min-width: 0; width: 100%; "
+                    "padding-left: 12px;"
+                ):
                     with ui.row().classes("items-center no-wrap gap-1"):
                         ui.label("Range check").classes("text-sm whitespace-nowrap")
                         add_help_button(
@@ -962,11 +1089,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         lower_input = ui.number(
                             label="Lower",
                             value=initial.get("lower") if initial else None,
-                        ).props("dense").classes("flex-1")
+                        ).props("dense").classes("flex-1 config-input")
                         upper_input = ui.number(
                             label="Upper",
                             value=initial.get("upper") if initial else None,
-                        ).props("dense").classes("flex-1")
+                        ).props("dense").classes("flex-1 config-input")
                     if source != "site":
                         lower_input.disable()
                         upper_input.disable()
@@ -1140,7 +1267,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     render_checks(var_select.value or [])
 
                 if not initial_windows:
-                    with ui.card().classes("w-full p-2").style(grid_style):
+                    with ui.card().classes("w-full px-2 py-1").style(
+                        f"{grid_style} min-width: 0; width: 100%; "
+                        "padding-left: 12px;"
+                    ):
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -1163,7 +1293,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     return
 
                 for window_index, window in enumerate(initial_windows):
-                    with ui.card().classes("w-full p-2").style(grid_style):
+                    with ui.card().classes("w-full px-2 py-1").style(
+                        f"{grid_style} min-width: 0; width: 100%; "
+                        "padding-left: 12px;"
+                    ):
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -1184,7 +1317,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     window.get("start")
                                 ),
                             ).props("type=datetime-local step=any dense").classes(
-                                "flex-1"
+                                "flex-1 config-input"
                             ).style("min-width: 11rem")
                             end_input = ui.input(
                                 "End",
@@ -1192,12 +1325,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     window.get("end")
                                 ),
                             ).props("type=datetime-local step=any dense").classes(
-                                "flex-1"
+                                "flex-1 config-input"
                             ).style("min-width: 11rem")
                             comment_input = ui.input(
                                 "Reason",
                                 value=str(window.get("comment") or ""),
-                            ).props("dense").classes("flex-1").style(
+                            ).props("dense").classes("flex-1 config-input").style(
                                 "min-width: 9rem"
                             )
                         ui.label(source_text).classes("text-sm whitespace-nowrap")
@@ -1250,101 +1383,120 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         "text-sm text-gray-500"
                     )
                 else:
-                    with ui.card().classes("w-full p-2").style(grid_style):
-                        ui.label("Type").classes(
-                            "text-xs font-semibold text-gray-500"
-                        )
-                        ui.label("Settings").classes(
-                            "text-xs font-semibold text-gray-500"
-                        )
-                        ui.label("Source").classes(
-                            "text-xs font-semibold text-gray-500"
-                        )
-                        ui.label("Action").classes(
-                            "text-xs font-semibold text-gray-500"
-                        )
+                    table_frame = ui.column().classes(
+                        "w-full flex-1 min-h-0 gap-0 overflow-hidden"
+                    )
+                    with table_frame:
+                        with ui.row().classes(
+                            "w-full items-center shrink-0"
+                        ).style(
+                            f"{grid_style} min-height: 34px; padding-left: 12px; "
+                            f"background: {TAUPE}; "
+                            f"border-bottom: 1px solid {MAUVE_BARK}; "
+                            f"color: {MAUVE_BARK};"
+                        ):
+                            ui.label("Type").classes("text-xs font-semibold")
+                            ui.label("Settings").classes("text-xs font-semibold")
+                            ui.label("Source").classes("text-xs font-semibold")
+                            ui.label("Action").classes("text-xs font-semibold")
 
-                    for variable in variables:
-                        fields = resolved_config.get(variable, {}).get("fields", {})
-                        range_info = fields.get("range_check")
-                        current = range_info["value"] if range_info else None
-                        site_range = (overrides.get(variable) or {}).get(
-                            "range_check"
-                        )
-                        applied_range = (applied_ranges or {}).get(variable)
-                        has_range = not (
-                            current is None
-                            and site_range is None
-                            and applied_range is None
-                        )
-                        saved_windows = (overrides.get(variable) or {}).get(
-                            "exclude_dates", []
-                        ) or []
-                        draft_windows = exclusion_drafts.get(variable)
-                        initial_windows = (
-                            draft_windows
-                            if draft_windows is not None
-                            else [dict(window) for window in saved_windows]
-                        )
-                        applied_windows = (applied_exclusions or {}).get(
-                            variable, []
-                        )
-                        source_text = (
-                            "Site override (draft)"
-                            if draft_windows is not None
-                            else "Site override"
-                            if saved_windows
-                            else "No site override"
-                        )
-                        caption_parts = []
-                        if has_range:
-                            caption_parts.append("Range check")
-                        if initial_windows:
-                            count = len(initial_windows)
-                            caption_parts.append(
-                                f"{count} date exclusion window"
-                                + ("" if count == 1 else "s")
-                            )
-                        elif has_range:
-                            caption_parts.append("No date exclusions")
-                        else:
-                            caption_parts.append("No checks configured")
+                        checks_scroll = ui.column().classes(
+                            "w-full flex-1 min-h-0 gap-0 overflow-y-auto "
+                            "overflow-x-hidden"
+                        ).style("min-width: max(100%, 1080px);")
+                        with checks_scroll:
+                            for variable in variables:
+                                fields = resolved_config.get(variable, {}).get(
+                                    "fields", {}
+                                )
+                                range_info = fields.get("range_check")
+                                current = range_info["value"] if range_info else None
+                                site_range = (overrides.get(variable) or {}).get(
+                                    "range_check"
+                                )
+                                applied_range = (applied_ranges or {}).get(variable)
+                                has_range = not (
+                                    current is None
+                                    and site_range is None
+                                    and applied_range is None
+                                )
+                                saved_windows = (overrides.get(variable) or {}).get(
+                                    "exclude_dates", []
+                                ) or []
+                                draft_windows = exclusion_drafts.get(variable)
+                                initial_windows = (
+                                    draft_windows
+                                    if draft_windows is not None
+                                    else [dict(window) for window in saved_windows]
+                                )
+                                applied_windows = (applied_exclusions or {}).get(
+                                    variable, []
+                                )
+                                source_text = (
+                                    "Site override (draft)"
+                                    if draft_windows is not None
+                                    else "Site override"
+                                    if saved_windows
+                                    else "No site override"
+                                )
+                                caption_parts = []
+                                if has_range:
+                                    caption_parts.append("Range check")
+                                if initial_windows:
+                                    count = len(initial_windows)
+                                    caption_parts.append(
+                                        f"{count} date exclusion window"
+                                        + ("" if count == 1 else "s")
+                                    )
+                                elif has_range:
+                                    caption_parts.append("No date exclusions")
+                                else:
+                                    caption_parts.append("No checks configured")
 
-                        base_caption = " · ".join(caption_parts)
-                        indicator_state: dict[str, Any] = {
-                            "variable": variable,
-                            "base_caption": base_caption,
-                            "expansion": None,
-                        }
+                                base_caption = " · ".join(caption_parts)
+                                indicator_state: dict[str, Any] = {
+                                    "variable": variable,
+                                    "base_caption": base_caption,
+                                    "expansion": None,
+                                }
 
-                        def update_group_caption(
-                            state: dict[str, Any] = indicator_state,
-                        ) -> None:
-                            caption = state["base_caption"]
-                            if variable_settings_differ(state["variable"]):
-                                caption += " · Differs from dataset"
-                            expansion = state["expansion"]
-                            if expansion is not None:
-                                expansion.props(f'caption="{caption}"')
+                                def update_group_caption(
+                                    state: dict[str, Any] = indicator_state,
+                                ) -> None:
+                                    caption = state["base_caption"]
+                                    if variable_settings_differ(state["variable"]):
+                                        caption += " · Differs from dataset"
+                                    expansion = state["expansion"]
+                                    if expansion is not None:
+                                        expansion.props(f'caption="{caption}"')
 
-                        if variable_settings_differ(variable):
-                            base_caption += " · Differs from dataset"
-                        expansion = ui.expansion(
-                            variable,
-                            caption=base_caption,
-                            value=True,
-                        ).classes("w-full")
-                        indicator_state["expansion"] = expansion
-                        with expansion:
-                            if has_range:
-                                render_range_row(variable, update_group_caption)
-                            render_exclusion_rows(
-                                variable,
-                                initial_windows,
-                                applied_windows,
-                                source_text,
-                                update_group_caption,
-                            )
+                                if variable_settings_differ(variable):
+                                    base_caption += " · Differs from dataset"
+                                expansion = ui.expansion(
+                                    variable,
+                                    caption=base_caption,
+                                    value=True,
+                                ).classes(
+                                    "w-full compact-check-group relative"
+                                ).style(
+                                    "min-width: 1080px; "
+                                    f"background: color-mix(in srgb, {SILVER} "
+                                    "18%, white); "
+                                    "border: 0; border-radius: 0;"
+                                )
+                                indicator_state["expansion"] = expansion
+                                with expansion:
+                                    if has_range:
+                                        render_range_row(
+                                            variable, update_group_caption
+                                        )
+                                    render_exclusion_rows(
+                                        variable,
+                                        initial_windows,
+                                        applied_windows,
+                                        source_text,
+                                        update_group_caption,
+                                    )
 
         def save_check_draft() -> bool:
             try:
@@ -1363,18 +1515,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             exclusion_drafts.clear()
             range_job_status.set_text(f"Draft saved ({revision}).")
             return True
-
-        def save_ranges() -> None:
-            nonlocal resolved_config
-            if not range_drafts and not exclusion_drafts:
-                ui.notify("No L2 check changes to save", type="info")
-                return
-            if save_check_draft():
-                ui.notify("L2 check draft saved. Run L2 to apply it.")
-                resolved_config = provider.resolved_l2_config(site)
-                render_checks(var_select.value or [])
-
-        save_ranges_button.on_click(save_ranges)
 
         def apply_ranges() -> None:
             if not save_check_draft():
