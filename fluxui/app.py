@@ -26,16 +26,6 @@ from nicegui import ui
 
 from .provider import FluxProvider
 
-FLAG_MEANINGS = {
-    0: "good",
-    1: "missing",
-    2: "range check",
-    6: "exclude dates",
-    9: "flag check",
-    10: "corrected (usable)",
-    23: "dependency check",
-    24: "MAD filter",
-}
 GOOD_CODES = (0, 10)
 SILVER = "#C4BBAF"
 TAUPE = "#A5978B"
@@ -46,7 +36,6 @@ ESPRESSO = "#5A2A27"
 
 class _XAxisOptions(TypedDict):
     type: Literal["time"]
-    name: str
     axisLabel: dict[str, str]
 
 
@@ -57,6 +46,7 @@ class _YAxisOptions(TypedDict):
     nameLocation: str
     nameGap: int
     axisLine: dict[str, bool]
+    axisLabel: dict[str, str]
     min: NotRequired[float]
     max: NotRequired[float]
 
@@ -420,6 +410,9 @@ def build_chart_options(
         "nameLocation": "middle",
         "nameGap": 42,
         "axisLine": {"show": True},
+        "axisLabel": {
+            ":formatter": "value => Math.round(Number(value)).toString()",
+        },
     }
     if finite_min and finite_max:
         data_min = min(finite_min)
@@ -436,13 +429,12 @@ def build_chart_options(
         "legend": {"type": "scroll", "data": legend, "top": 0},
         "grid": {
             "left": 65,
-            "right": 30,
+            "right": 75,
             "top": 55,
             "bottom": 85,
         },
         "xAxis": {
             "type": "time",
-            "name": "Time",
             "axisLabel": {"formatter": "{yyyy}-{MM}-{dd}"},
         },
         "yAxis": y_axis,
@@ -671,12 +663,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         show_flagged = ui.checkbox(
                             "Show QC-flagged values from L1", value=False
                         ).classes("text-sm")
-                        update_button = ui.button("Update plot").classes(
-                            "w-full fluxui-primary-button"
-                        ).style(
-                            f"background: {TERRACOTTA_CLAY} !important; "
-                            "color: #ffffff !important;"
-                        )
 
                         ui.separator()
                         ui.label("QC summary for the selected range").classes(
@@ -709,20 +695,17 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             row_key="variable",
                         ).classes("w-full text-xs")
 
-                        ui.label(
-                            "Flag codes: "
-                            + ", ".join(
-                                f"{code}={label}"
-                                for code, label in FLAG_MEANINGS.items()
-                            )
-                        ).classes("text-xs text-gray-500")
-
             with main_workspace.after:
                 with ui.column().classes(
                     "w-full h-full gap-0 min-w-0 bg-white relative"
                 ):
                     plot_area = ui.column().classes(
                         "w-full flex-1 min-h-0 overflow-hidden"
+                    )
+                    ui.label("Time").classes(
+                        "absolute z-10 text-xs text-gray-700"
+                    ).style(
+                        "right: 17px; bottom: 60px;"
                     )
                     controls_edge_tab = ui.button("Controls").props(
                         "dense flat unelevated no-caps"
@@ -742,11 +725,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"border-color: {MAUVE_BARK};"
                     )
 
-                    ui.label(
+                    ui.icon("info_outline").classes(
+                        "absolute z-10 top-2 left-3 cursor-help text-gray-500"
+                    ).tooltip(
                         "Line series show L2 values (QC-flagged records are masked "
                         "to NaN). Red points, when enabled, show the pre-QC L1 "
                         "values that L2 rejected."
-                    ).classes("text-xs text-gray-500")
+                    )
 
         with workspace.after:
             with ui.column().classes("w-full h-full gap-0 border-t-2").style(
@@ -758,10 +743,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 ):
                     with ui.row().classes("items-center gap-2"):
                         ui.label("Config").classes("text-lg font-semibold")
-                        ui.label(
-                            "Settings marked as different need Save & Apply "
-                            "to rebuild the loaded dataset."
-                        ).classes("text-xs text-gray-500")
                     range_collapse_button = ui.button(icon="expand_more").props(
                         "flat dense round"
                     ).style(f"color: {TERRACOTTA_CLAY} !important;").tooltip(
@@ -1476,7 +1457,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             summary_table.rows = summary_rows(l2, [variable], start, end)
             summary_table.update()
 
-        update_button.on_click(refresh)
+        var_select.on_value_change(lambda _event: refresh())
+        start_date.on_value_change(lambda _event: refresh())
+        end_date.on_value_change(lambda _event: refresh())
+        show_flagged.on_value_change(lambda _event: refresh())
         refresh()
 
     ui.run(port=port, reload=reload, show=False, title="L2 time series")
