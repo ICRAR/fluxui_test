@@ -656,7 +656,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
               }
               .compact-check-group .q-item__label--caption {
                 position: absolute;
-                left: 307px;
+                left: 228px;
                 top: 50%;
                 transform: translateY(-50%);
                 max-width: none;
@@ -962,7 +962,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             variables = selected_check_variables(selected)
             grid_style = (
                 "min-width: 1080px; display: grid; "
-                "grid-template-columns: 287px minmax(30rem, 1fr) 181px 123px; "
+                "grid-template-columns: 207px minmax(36rem, 576px) 160px 100px; "
                 "align-items: center; column-gap: 8px;"
             )
 
@@ -1392,8 +1392,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     )
                 else:
                     table_frame = ui.column().classes(
-                        "w-full flex-1 min-h-0 gap-0 overflow-hidden"
-                    )
+                        "w-full flex-1 min-h-0 gap-0 overflow-visible"
+                    ).style("min-width: max(100%, 1080px);")
                     with table_frame:
                         with ui.row().classes(
                             "w-full items-center shrink-0"
