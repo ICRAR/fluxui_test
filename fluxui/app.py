@@ -32,6 +32,7 @@ TAUPE = "#A5978B"
 MAUVE_BARK = "#5C4742"
 TERRACOTTA_CLAY = "#8D5B4C"
 ESPRESSO = "#5A2A27"
+EUCALYPTUS = "#7C5151"
 
 
 class _XAxisOptions(TypedDict):
@@ -450,7 +451,7 @@ def build_chart_options(
                 "end": 100,
                 "backgroundColor": SILVER,
                 "borderColor": TAUPE,
-                "fillerColor": "rgba(141, 91, 76, 0.32)",
+                "fillerColor": "rgba(141, 91, 76, 0.22)",
                 "handleStyle": {
                     "color": TERRACOTTA_CLAY,
                     "borderColor": ESPRESSO,
@@ -458,7 +459,7 @@ def build_chart_options(
                 "moveHandleStyle": {"color": TERRACOTTA_CLAY},
                 "selectedDataBackground": {
                     "lineStyle": {"color": TERRACOTTA_CLAY},
-                    "areaStyle": {"color": "rgba(141, 91, 76, 0.18)"},
+                    "areaStyle": {"color": "rgba(141, 91, 76, 0.14)"},
                 },
             },
         ],
@@ -644,7 +645,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 min-height: 36px;
                 padding: 2px 12px;
                 position: relative;
-                background: color-mix(in srgb, #A5978B 72%, white);
+                background: color-mix(in srgb, #A5978B 43%, white);
                 color: #5C4742;
               }
               .compact-check-group .q-item__label {
@@ -677,12 +678,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 width: calc(100% - 2px);
                 margin: 0 1px;
                 box-sizing: border-box;
-                background: color-mix(in srgb, #C4BBAF 52%, white) !important;
+                background: color-mix(in srgb, #C4BBAF 42%, white) !important;
                 margin-left: 1px !important;
                 margin-right: 1px !important;
               }
               .compact-check-group .q-card:nth-of-type(even) {
-                background: color-mix(in srgb, #A5978B 43%, white) !important;
+                background: color-mix(in srgb, #A5978B 14%, white) !important;
               }
               .compact-check-group .q-btn--round.q-btn--dense {
                 width: 28px;
@@ -766,13 +767,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 with controls_pane:
                     with ui.row().classes(
                         "w-full items-center justify-between p-3 border-b"
-                    ):
+                    ).style(f"background: {EUCALYPTUS}; color: #ffffff;"):
                         ui.label("Controls").classes("text-lg font-semibold")
                         controls_close_button = ui.button(icon="chevron_left").props(
                             "flat dense round"
-                        ).style(
-                            f"color: {TERRACOTTA_CLAY} !important;"
-                        ).tooltip("Close controls")
+                        ).style("color: #ffffff !important;").tooltip(
+                            "Close controls"
+                        )
                     with ui.column().classes(
                         "w-full flex-1 gap-3 overflow-y-auto py-3 pl-3 pr-4"
                     ).style("overflow-x: auto; min-width: 260px;"):
@@ -887,17 +888,17 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 f"background: linear-gradient(180deg, #ffffff 0%, {SILVER} 180%);"
             ):
                 with ui.row().classes(
-                    "w-full items-center justify-between gap-2 p-2 border-b"
-                ):
+                    "w-full items-center justify-between gap-2 p-2"
+                ).style(f"background: {EUCALYPTUS}; color: #ffffff;"):
                     with ui.row().classes("items-center gap-2"):
                         ui.label("Config").classes("text-lg font-semibold")
                     range_collapse_button = ui.button(icon="expand_more").props(
                         "flat dense round"
-                    ).style(f"color: {TERRACOTTA_CLAY} !important;").tooltip(
+                    ).style("color: #ffffff !important;").tooltip(
                         "Collapse config pane"
                     )
                 applied_status = ui.label().classes(
-                    "text-sm text-gray-500 px-2 pt-2"
+                    "text-sm text-gray-500 px-2"
                 )
                 checks_editor = ui.column().classes(
                     "w-full flex-1 min-h-0 overflow-x-auto overflow-y-hidden "
@@ -1398,7 +1399,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "w-full items-center shrink-0"
                         ).style(
                             f"{grid_style} min-height: 34px; padding-left: 12px; "
-                            "background: #ffffff; "
+                            "background: color-mix(in srgb, #A5978B 72%, white); "
                             f"border-bottom: 1px solid {MAUVE_BARK}; "
                             f"color: {MAUVE_BARK};"
                         ):
