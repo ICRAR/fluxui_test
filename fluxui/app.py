@@ -961,8 +961,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             overrides = provider.load_l2_config(site)
             variables = selected_check_variables(selected)
             grid_style = (
-                "min-width: 1080px; display: grid; "
-                "grid-template-columns: 207px minmax(36rem, 576px) 160px 100px; "
+                "min-width: max(100%, 1080px); display: grid; "
+                "grid-template-columns: 207px minmax(36rem, 1fr) 160px 100px; "
                 "align-items: center; column-gap: 8px;"
             )
 
@@ -1487,7 +1487,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 ).classes(
                                     "w-full compact-check-group relative"
                                 ).style(
-                                    "min-width: 1080px; "
+                                    "min-width: max(100%, 1080px); "
                                     f"background: color-mix(in srgb, {SILVER} "
                                     "18%, white); "
                                     "border: 0; border-radius: 0;"
