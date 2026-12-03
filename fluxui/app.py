@@ -1568,7 +1568,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 resolved_config = provider.resolved_l2_config(site)
                 applied_ranges = provider.applied_range_checks(site)
                 applied_exclusions = provider.applied_exclude_dates(site)
-                refresh()
+                refresh(rebuild_checks=True)
                 range_job_status.set_text("L2 run complete; dataset refreshed.")
                 ui.notify("L2 checks applied.")
 
@@ -1576,9 +1576,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
         apply_ranges_button.on_click(apply_ranges)
 
-        def refresh() -> None:
+        def refresh(*, rebuild_checks: bool = False) -> None:
             variable = var_select.value
-            render_checks([variable] if variable else [])
+            if rebuild_checks:
+                render_checks([variable] if variable else [])
             start = start_date.value
             end = end_date.value
             if not variable:
@@ -1605,10 +1606,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             summary_table.rows = summary_rows(l2, [variable], start, end)
             summary_table.update()
 
-        var_select.on_value_change(lambda _event: refresh())
+        var_select.on_value_change(lambda _event: refresh(rebuild_checks=True))
         start_date.on_value_change(lambda _event: refresh())
         end_date.on_value_change(lambda _event: refresh())
         show_flagged.on_value_change(lambda _event: refresh())
-        refresh()
+        refresh(rebuild_checks=True)
 
     ui.run(port=port, reload=reload, show=False, title="L2 time series")
