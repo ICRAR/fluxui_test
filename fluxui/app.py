@@ -1461,12 +1461,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     caption_parts.append("No checks configured")
 
                                 base_caption = " · ".join(caption_parts)
-                                display_name = (
-                                    f"{meta.get(variable, {}).get(
-                                        'long_name', variable
-                                    )}"
-                                    f" ({meta.get(variable, {}).get('units', '')})"
-                                )
                                 indicator_state: dict[str, Any] = {
                                     "variable": variable,
                                     "base_caption": base_caption,
@@ -1486,7 +1480,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 if variable_settings_differ(variable):
                                     base_caption += " · Differs from dataset"
                                 expansion = ui.expansion(
-                                    display_name,
+                                    variable,
                                     caption=base_caption,
                                     value=True,
                                 ).classes(
