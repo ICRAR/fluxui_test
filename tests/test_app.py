@@ -11,6 +11,7 @@ from fluxui.app import (
     RANGE_GREEN,
     ChartOptions,
     build_chart_options,
+    chart_data_bounds,
     effective_range_bounds,
     splitter_toggle_state,
     summary_rows,
@@ -190,6 +191,13 @@ class TestRangeCheckGraph(unittest.TestCase):
         )
         self.assertTrue(
             all(
+                "this.y" in element[":ondrag"]
+                and "this.y" in element[":ondragend"]
+                for element in elements
+            )
+        )
+        self.assertTrue(
+            all(
                 element["children"][1]["style"]["stroke"] == RANGE_GREEN
                 for element in elements
             )
@@ -243,6 +251,31 @@ class TestRangeCheckGraph(unittest.TestCase):
             ),
             {"lower": -5.0, "upper": 5.0},
         )
+
+    def test_data_bounds_exclude_range_check_values(self) -> None:
+        self.assertEqual(
+            chart_data_bounds(
+                self.l2,
+                None,
+                ["Fco2"],
+                "2025-01-01",
+                "2025-01-01",
+                False,
+            ),
+            (1.0, 2.0),
+        )
+        options = build_chart_options(
+            self.l2,
+            None,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            range_bounds={"lower": -50.0, "upper": 100.0},
+        )
+
+        self.assert_axis_limits_include(options, -50.0, 100.0)
 
     def test_invalid_or_incomplete_draft_is_not_plotted(self) -> None:
         for draft in (

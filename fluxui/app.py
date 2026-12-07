@@ -412,15 +412,16 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                     "function () { window.__fluxuiRangeDragging = true; }"
                 ),
                 ":ondrag": (
-                    "function (event) { const chart = window.__fluxuiRangeChart; "
+                    "function () { const chart = window.__fluxuiRangeChart; "
                     "if (chart) { window.__fluxuiRangeDragValue = Math.round("
-                    "chart.convertFromPixel({yAxisIndex: 0}, event.offsetY) "
+                    "chart.convertFromPixel({yAxisIndex: 0}, this.y) "
                     "* 100) / 100; } }"
                 ),
                 ":ondragend": (
                     "function () { const chart = window.__fluxuiRangeChart; "
-                    "if (!chart) return; const value = "
-                    "Math.round(Number(window.__fluxuiRangeDragValue) * 100) / 100; "
+                    "if (!chart) return; const value = Math.round("
+                    "Number(chart.convertFromPixel({yAxisIndex: 0}, this.y)) "
+                    "* 100) / 100; window.__fluxuiRangeDragValue = value; "
                     f"window.__fluxuiRangeBounds['{bound_name}'] = value; "
                     "window.__fluxuiRangeDragging = false; "
                     "const id = window.__fluxuiRangeChartId; "
@@ -434,7 +435,10 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
 
 
 def range_drag_javascript(
-    chart_id: int, bounds: dict[str, float], visible: bool = True
+    chart_id: int,
+    bounds: dict[str, float],
+    data_bounds: tuple[float, float] | None,
+    visible: bool = True,
 ) -> str:
     """Position the draggable range lines and keep them aligned on resize."""
     return f"""
@@ -449,6 +453,11 @@ def range_drag_javascript(
         window.__fluxuiRangeChart = chart;
         window.__fluxuiRangeChartId = id;
         window.__fluxuiRangeBounds = {{ lower: lower, upper: upper }};
+        window.__fluxuiRangeDataBounds = {(
+            f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+            if data_bounds is not None
+            else "null"
+        )};
         window.__fluxuiRangeVisible = {str(visible).lower()};
         window.__fluxuiRangeDragging = false;
         window.__fluxuiRangeGroups = {{}};
@@ -518,7 +527,10 @@ def range_drag_javascript(
 
 
 def range_line_position_javascript(
-    chart_id: int, bound_name: str, value: float
+    chart_id: int,
+    bound_name: str,
+    value: float,
+    bounds: dict[str, float],
 ) -> str:
     """Place one range line without rebuilding the chart series."""
     if bound_name not in {"lower", "upper"}:
@@ -530,9 +542,23 @@ def range_line_position_javascript(
       if (!chart || window.__fluxuiRangeChart !== chart) return;
       const value = {float(value)};
       window.__fluxuiRangeBounds['{bound_name}'] = value;
-      const y = chart.convertToPixel({{yAxisIndex: 0}}, value);
+      window.__fluxuiRangeBounds.lower = {float(bounds["lower"])};
+      window.__fluxuiRangeBounds.upper = {float(bounds["upper"])};
+      const dataBounds = window.__fluxuiRangeDataBounds;
+      const values = [
+        window.__fluxuiRangeBounds.lower,
+        window.__fluxuiRangeBounds.upper,
+        ...(dataBounds || [])
+      ];
+      const dataMin = Math.min(...values);
+      const dataMax = Math.max(...values);
+      let padding = (dataMax - dataMin) * 0.05;
+      if (padding === 0) padding = Math.max(Math.abs(dataMin) * 0.05, 1);
       chart.setOption({{
-        graphic: [{{elements: [{{id: 'range-{bound_name}', top: y}}]}}]
+        yAxis: {{
+          min: dataMin - padding,
+          max: dataMax + padding
+        }}
       }});
     }})();
     """
@@ -550,6 +576,46 @@ def range_visibility_javascript(chart_id: int, visible: bool) -> str:
       }}
     }})();
     """
+
+
+def chart_data_bounds(
+    l2: xr.Dataset,
+    l1: xr.Dataset | None,
+    names: list[str],
+    start: str,
+    end: str,
+    show_flagged: bool,
+) -> tuple[float, float] | None:
+    """Return finite selected-series bounds without range-check values."""
+    finite: list[float] = []
+    l2_sub = _select_date_range(l2, start, end)
+    l1_sub = _select_date_range(l1, start, end) if l1 is not None else None
+
+    for name in names:
+        values = np.asarray(l2_sub[name].to_numpy(), dtype=float)
+        usable = values[np.isfinite(values)]
+        if usable.size:
+            finite.extend((float(usable.min()), float(usable.max())))
+
+        flag_name = f"{name}_QCFlag"
+        if (
+            not show_flagged
+            or l1_sub is None
+            or name not in l1_sub
+            or flag_name not in l2_sub
+        ):
+            continue
+        flags = np.asarray(l2_sub[flag_name].to_numpy(), dtype=int)
+        rejected = ~np.isin(flags, GOOD_CODES)
+        aligned_l1 = l1_sub[name].reindex(time=l2_sub["time"])
+        overlay = np.asarray(aligned_l1.to_numpy(), dtype=float)[rejected]
+        usable_overlay = overlay[np.isfinite(overlay)]
+        if usable_overlay.size:
+            finite.extend(
+                (float(usable_overlay.min()), float(usable_overlay.max()))
+            )
+
+    return (min(finite), max(finite)) if finite else None
 
 
 def build_chart_options(
@@ -1882,6 +1948,14 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             range_bounds = effective_range_bounds(
                 variable, resolved_config, overrides, range_drafts
             )
+            data_bounds = chart_data_bounds(
+                l2,
+                l1,
+                [variable],
+                start,
+                end,
+                bool(show_flagged.value),
+            )
             options = build_chart_options(
                 l2,
                 l1,
@@ -1935,7 +2009,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         )
                         ui.run_javascript(
                             range_line_position_javascript(
-                                chart.id, name, bounds[name]
+                                chart.id, name, bounds[name], bounds
                             )
                         )
                         return
@@ -1947,7 +2021,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     render_checks([variable])
                     ui.run_javascript(
                         range_line_position_javascript(
-                            chart.id, name, new_value
+                            chart.id,
+                            name,
+                            new_value,
+                            {"lower": lower, "upper": upper},
                         )
                     )
 
@@ -1962,6 +2039,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     range_drag_javascript(
                         chart.id,
                         range_bounds,
+                        data_bounds,
                         range_visibility.get(variable, True),
                     )
                 )
