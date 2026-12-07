@@ -34,11 +34,11 @@ from fluxcore.infrastructure.file_io import read_yml
 
 # apply_qc is not part of fluxcore's public API. The demo provider uses it
 # directly because fluxcore exposes no public in-memory L2 entry point.
-from fluxcore.orchestration.qc_pipeline import apply_qc
+from fluxcore.orchestration.qc_pipeline import QC_FLAG_CODES, apply_qc
 from fluxcore.services.metadata.qc_config_schema import QCConfigSchema, SiteQCConfig
 from ruamel.yaml import YAML
 
-from .provider import annual_subset
+from .provider import AppliedQCSummary, annual_subset
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -426,6 +426,49 @@ class LocalProvider:
         payload = json.loads(path.read_text(encoding="utf-8"))
         return payload.get("exclude_dates")
 
+    def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+        """Return the QC summary snapshot, if the build recorded one."""
+        path = self.processed_dir / f"{site}_L2_variables.json"
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        summary = payload.get("qc_summary")
+        if summary is None:
+            return None
+        if not isinstance(summary, dict):
+            raise ValueError(f"Invalid QC summary metadata in {path}")
+        dataset_id = summary.get("dataset_id")
+        checks = summary.get("checks")
+        flag_codes = summary.get("flag_codes")
+        if (
+            not isinstance(dataset_id, str)
+            or not dataset_id
+            or not isinstance(checks, dict)
+            or not isinstance(flag_codes, dict)
+            or any(
+                not isinstance(key, str) or type(code) is not int
+                for key, code in flag_codes.items()
+            )
+            or 0 in flag_codes.values()
+            or len(flag_codes) != len(set(flag_codes.values()))
+            or "missing" not in flag_codes
+            or "corrected" not in flag_codes
+            or any(
+                not isinstance(variable, str)
+                or not isinstance(names, list)
+                or any(
+                    not isinstance(name, str)
+                    or name not in flag_codes
+                    or name in {"missing", "corrected"}
+                    for name in names
+                )
+                or len(names) != len(set(names))
+                for variable, names in checks.items()
+            )
+        ):
+            raise ValueError(f"Invalid QC summary metadata in {path}")
+        return {"dataset_id": dataset_id, "checks": checks, "flag_codes": flag_codes}
+
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         target = (
             self._working_l2_path(site) if draft else self._operational_l2_path(site)
@@ -556,6 +599,7 @@ class LocalProvider:
         # apply_qc mutates the dataset; copy L1 so repeated runs stay clean.
         l2 = apply_qc(l1.copy(deep=True), resolved)
         l2.attrs["processing_level"] = "L2"
+        l2.attrs["qc_summary_id"] = uuid.uuid4().hex
 
         export_netcdf(l2, self._nc_path(site, "L2"))
         self._write_variable_metadata(site, l2, qc, resolved)
@@ -598,6 +642,19 @@ class LocalProvider:
             "variables": variable_metadata(ds),
             "range_checks": range_checks,
             "exclude_dates": exclude_dates,
+            "qc_summary": {
+                "dataset_id": ds.attrs["qc_summary_id"],
+                "flag_codes": dict(QC_FLAG_CODES),
+                "checks": {
+                    variable: [
+                        check
+                        for check in QC_FLAG_CODES
+                        if check not in {"missing", "corrected"}
+                        and getattr(spec, check, None) is not None
+                    ]
+                    for variable, spec in resolved.variables.items()
+                },
+            },
         }
         path = self.processed_dir / f"{site}_L2_variables.json"
         path.parent.mkdir(parents=True, exist_ok=True)

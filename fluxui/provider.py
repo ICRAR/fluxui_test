@@ -7,9 +7,17 @@ without changing the UI.
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Protocol, TypedDict
 
 import xarray as xr
+
+
+class AppliedQCSummary(TypedDict):
+    """Checks and flag codes recorded for one specific L2 dataset."""
+
+    dataset_id: str
+    checks: dict[str, list[str]]
+    flag_codes: dict[str, int]
 
 
 def annual_subset(
@@ -45,6 +53,10 @@ class FluxProvider(Protocol):
         self, site: str
     ) -> dict[str, list[dict[str, Any]]] | None:
         """Return date exclusions recorded for the built L2 dataset, if available."""
+        ...
+
+    def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+        """Return the checks and flag codes recorded for the built dataset."""
         ...
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:

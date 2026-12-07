@@ -15,11 +15,14 @@ import pandas as pd
 import xarray as xr
 from fluxcore.services.metadata.qc_config_schema import (
     ExcludeDatesSpec,
+    FlagCheckSpec,
+    MADFilterSpec,
     RangeCheckSpec,
     SiteQCConfig,
     VariableQCSpec,
 )
 
+from fluxui.app import build_qc_summary
 from fluxui.fake_provider import FakeProvider
 from fluxui.local_provider import LocalProvider
 
@@ -91,6 +94,14 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(
             self.provider.applied_exclude_dates("TestSite"),
             {"Fco2": [{"start": "2025-01-02"}]},
+        )
+        summary = self.provider.applied_qc_summary("TestSite")
+        self.assertIsNotNone(summary)
+        assert summary is not None
+        self.assertEqual(summary["checks"]["Fco2"], ["exclude_dates"])
+        self.assertEqual(
+            summary["dataset_id"],
+            self.provider.open_dataset("TestSite", "L2").attrs["qc_summary_id"],
         )
 
     def test_export_nc(self) -> None:
@@ -328,7 +339,11 @@ class TestYamlCommentPreservation(unittest.TestCase):
                     "Fe": ("time", np.array([2.0])),
                 },
                 coords={"time": pd.date_range("2025-01-01", periods=1)},
-                attrs={"processing_level": "L2", "time_step": 30},
+                attrs={
+                    "processing_level": "L2",
+                    "time_step": 30,
+                    "qc_summary_id": "test-build",
+                },
             )
             qc = SiteQCConfig(
                 site_name="TestSite",
@@ -357,6 +372,9 @@ class TestYamlCommentPreservation(unittest.TestCase):
                                 comment="sensor failure",
                             )
                         ],
+                        flag_check=FlagCheckSpec(source=["diag"], reject=[1.0]),
+                        dependency_check=["Ta_2m"],
+                        mad_filter=MADFilterSpec(reference_var="Fsd"),
                     ),
                     "Fe": VariableQCSpec(
                         range_check=RangeCheckSpec(lower=-100.0, upper=600.0)
@@ -390,12 +408,56 @@ class TestYamlCommentPreservation(unittest.TestCase):
             )
             self.assertEqual(metadata["range_checks"], expected)
             self.assertEqual(metadata["exclude_dates"], expected_exclusions)
+            summary = provider.applied_qc_summary("TestSite")
+            self.assertIsNotNone(summary)
+            assert summary is not None
+            self.assertEqual(summary["dataset_id"], "test-build")
+            self.assertEqual(
+                summary["checks"],
+                {
+                    "Fco2": [
+                        "range_check",
+                        "exclude_dates",
+                        "flag_check",
+                        "dependency_check",
+                        "mad_filter",
+                    ],
+                    "Fe": ["range_check"],
+                },
+            )
 
     def test_applied_range_checks_are_unknown_without_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             provider = LocalProvider(data_root=tmp)
             self.assertIsNone(provider.applied_range_checks("TestSite"))
             self.assertIsNone(provider.applied_exclude_dates("TestSite"))
+            self.assertIsNone(provider.applied_qc_summary("TestSite"))
+
+    def test_summary_metadata_is_optional_but_invalid_data_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = LocalProvider(data_root=tmp)
+            path = provider.processed_dir / "TestSite_L2_variables.json"
+            path.parent.mkdir()
+            path.write_text('{"range_checks": {}}', encoding="utf-8")
+            self.assertIsNone(provider.applied_qc_summary("TestSite"))
+            path.write_text(
+                json.dumps(
+                    {
+                        "qc_summary": {
+                            "dataset_id": "build",
+                            "checks": {"Fco2": ["range_check"]},
+                            "flag_codes": {
+                                "missing": 1,
+                                "corrected": 10,
+                                "range_check": "2",
+                            },
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Invalid QC summary metadata"):
+                provider.applied_qc_summary("TestSite")
 
 
 class TestEnabledChecks(unittest.TestCase):
@@ -447,6 +509,13 @@ class TestEnabledChecks(unittest.TestCase):
                 self.assertEqual(len(applied["Fco2"]), 1)
                 self.assertEqual(applied["Fco2"][0]["comment"], "enabled window")
                 self.assertEqual(provider.load_l2_config("TestSite"), config)
+                applied_summary = provider.applied_qc_summary("TestSite")
+                self.assertIsNotNone(applied_summary)
+                assert applied_summary is not None
+                self.assertEqual(applied_summary["checks"]["Fco2"], ["exclude_dates"])
+                self.assertEqual(
+                    applied_summary["dataset_id"], l2.attrs["qc_summary_id"]
+                )
 
                 config["Fco2"]["range_check_enabled"] = True
                 config["Fco2"]["exclude_dates"][0]["enabled"] = True
@@ -458,6 +527,47 @@ class TestEnabledChecks(unittest.TestCase):
                 self.assertIsNotNone(applied_ranges)
                 assert applied_ranges is not None
                 self.assertEqual(applied_ranges["Fco2"]["source"], "default")
+                applied_summary = provider.applied_qc_summary("TestSite")
+                self.assertIsNotNone(applied_summary)
+                assert applied_summary is not None
+                self.assertEqual(
+                    applied_summary["checks"]["Fco2"],
+                    ["range_check", "exclude_dates"],
+                )
+
+    def test_overlapping_checks_count_only_final_recorded_cause(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(
+                data_root=root,
+                config_root=root / "configs",
+                metadata_root=root / "meta",
+            )
+            l1 = xr.Dataset(
+                {"Fco2": ("time", [100.0, 1.0, 2.0])},
+                coords={"time": pd.date_range("2025-01-01", periods=3, freq="h")},
+                attrs={"time_step": 60},
+            )
+            provider.save_l2_config(
+                "TestSite",
+                {"Fco2": {
+                    "exclude_dates": [{
+                        "start": "2025-01-01 00:00",
+                        "end": "2025-01-01 01:00",
+                    }]
+                }},
+            )
+            with mock.patch.object(provider, "ensure_l1", return_value=l1):
+                provider._build_l2("TestSite")
+            dataset = provider.open_dataset("TestSite", "L2")
+            summary = provider.applied_qc_summary("TestSite")
+            _, rows = build_qc_summary(
+                dataset, ["Fco2"], "2025-01-01", "2025-01-01", summary
+            )
+            self.assertEqual(
+                [(row["check"], row["flagged"]) for row in rows],
+                [("Total", 2), ("Range check", 0), ("Date exclusions", 2)],
+            )
 
     def test_site_override_and_operational_config_are_respected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

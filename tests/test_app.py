@@ -10,10 +10,11 @@ from nicegui import ui
 from fluxui.app import (
     ChartOptions,
     build_chart_options,
+    build_qc_summary,
     splitter_toggle_state,
-    summary_rows,
     variable_metadata,
 )
+from fluxui.provider import AppliedQCSummary
 
 
 class TestSplitterToggleState(unittest.TestCase):
@@ -199,18 +200,27 @@ class TestViewerDateRange(unittest.TestCase):
 
     def test_summary_excludes_next_midnight(self) -> None:
         self.assertEqual(
-            summary_rows(self.l2, ["Fco2"], "2025-01-01", "2025-01-02"),
-            [{"variable": "Fco2", "records": 3, "flagged": 1, "flagged_pct": "33.3%"}],
+            build_qc_summary(self.l2, ["Fco2"], "2025-01-01", "2025-01-02"),
+            ({"Fco2": 3}, [{
+                "id": "Fco2:total", "check": "Total", "variable": "Fco2",
+                "flagged": 1, "flagged_pct": "33.3%",
+            }]),
         )
         self.assertEqual(
-            summary_rows(self.l2, ["Fco2"], "2025-01-01", "2025-01-01"),
-            [{"variable": "Fco2", "records": 1, "flagged": 0, "flagged_pct": "0.0%"}],
+            build_qc_summary(self.l2, ["Fco2"], "2025-01-01", "2025-01-01"),
+            ({"Fco2": 1}, [{
+                "id": "Fco2:total", "check": "Total", "variable": "Fco2",
+                "flagged": 0, "flagged_pct": "0.0%",
+            }]),
         )
 
     def test_no_records_in_selected_range(self) -> None:
         self.assertEqual(
-            summary_rows(self.l2, ["Fco2"], "2025-01-04", "2025-01-04"),
-            [{"variable": "Fco2", "records": 0, "flagged": 0, "flagged_pct": "0%"}],
+            build_qc_summary(self.l2, ["Fco2"], "2025-01-04", "2025-01-04"),
+            ({"Fco2": 0}, [{
+                "id": "Fco2:total", "check": "Total", "variable": "Fco2",
+                "flagged": 0, "flagged_pct": "0%",
+            }]),
         )
         options = build_chart_options(
             self.l2,
@@ -224,6 +234,87 @@ class TestViewerDateRange(unittest.TestCase):
         self.assertNotIn("min", options["yAxis"])
         self.assertNotIn("max", options["yAxis"])
         self.assertEqual(options["series"][0]["data"], [])
+
+
+class TestCheckSummary(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dataset = xr.Dataset(
+            {
+                "Fco2": ("time", np.ones(7)),
+                "Fco2_QCFlag": ("time", [0, 10, 2, 6, 1, 23, 99]),
+            },
+            coords={"time": pd.date_range("2025-01-01", periods=7, freq="h")},
+            attrs={"qc_summary_id": "build-1"},
+        )
+        self.applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {
+                "Fco2": [
+                    "range_check", "exclude_dates", "dependency_check", "mad_filter"
+                ]
+            },
+            "flag_codes": {
+                "missing": 1, "range_check": 2, "exclude_dates": 6,
+                "corrected": 10, "dependency_check": 23, "mad_filter": 24,
+            },
+        }
+
+    def test_final_cause_counts_include_zero_missing_and_unknown_codes(self) -> None:
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", self.applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [
+                ("Total", 5),
+                ("Range check", 1),
+                ("Date exclusions", 1),
+                ("Dependency check", 1),
+                ("MAD filter", 0),
+                ("Missing", 1),
+                ("Other QC flags", 1),
+            ],
+        )
+        self.assertEqual(rows[1]["flagged_pct"], "14.3%")
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+
+    def test_missing_or_mismatched_metadata_shows_only_total(self) -> None:
+        mismatched: AppliedQCSummary = {**self.applied, "dataset_id": "another-build"}
+        for applied in (None, mismatched):
+            with self.subTest(applied=applied):
+                _, rows = build_qc_summary(
+                    self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+                )
+                self.assertEqual(
+                    [(row["check"], row["flagged"]) for row in rows], [("Total", 5)]
+                )
+
+    def test_missing_flags_are_not_reported_as_zero(self) -> None:
+        dataset = self.dataset.drop_vars("Fco2_QCFlag")
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2"], "2025-01-01", "2025-01-01", self.applied
+        )
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertTrue(all(row["flagged"] == "N/A" for row in rows))
+
+    def test_empty_range_keeps_applied_check_rows(self) -> None:
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-02", "2025-01-02", self.applied
+        )
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(counts, {"Fco2": 0})
+        self.assertTrue(all(row["flagged"] == 0 for row in rows))
+
+    def test_record_counts_remain_per_variable(self) -> None:
+        dataset = self.dataset.assign(Fe=("time", np.ones(7)))
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2", "Fe"], "2025-01-01", "2025-01-01", self.applied
+        )
+        self.assertEqual(counts, {"Fco2": 7, "Fe": 7})
+        self.assertEqual(rows[-1]["check"], "Fe: Total")
+        self.assertEqual(rows[-1]["flagged"], "N/A")
 
 
 if __name__ == "__main__":

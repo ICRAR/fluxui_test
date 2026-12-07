@@ -174,7 +174,8 @@ The current viewer provides:
   the displayed QC-flagged L1 values
 - compact start/end date inputs with on-demand calendar pickers
 - an optional rejected-value overlay from L1
-- a QC-flag summary for the selected date range
+- a QC-flag summary with the selected range's record count and a breakdown by
+  applied check
 - effective L2 checks with read-only fluxcore range defaults, editable
   site-specific range overrides, and editable date-exclusion windows; each
   range check and exclusion window can be enabled or disabled independently
@@ -192,6 +193,13 @@ the variable and a disabled date window as `enabled: false` on that window.
 These are fluxui extensions, not fields accepted by fluxcore's standalone YAML
 loader; use the fluxui provider to process configurations containing them.
 `prepare_l2.py` still uses the operational configuration, not the UI draft.
+
+The QC summary counts each record under its final recorded QC cause. If
+multiple checks flag a record, a later check can overwrite an earlier cause;
+the per-check counts are not counts of every matching check. Date-exclusion
+windows share one QC code and are grouped in one row. Missing and other QC
+flags are reported separately when present. Older datasets without recorded
+applied-check details show only the total until L2 is rebuilt.
 
 ## Tests
 

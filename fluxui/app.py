@@ -24,9 +24,16 @@ import pandas as pd
 import xarray as xr
 from nicegui import ui
 
-from .provider import FluxProvider
+from .provider import AppliedQCSummary, FluxProvider
 
 GOOD_CODES = (0, 10)
+CHECK_LABELS = {
+    "range_check": "Range check",
+    "exclude_dates": "Date exclusions",
+    "flag_check": "Flag check",
+    "dependency_check": "Dependency check",
+    "mad_filter": "MAD filter",
+}
 SILVER = "#C4BBAF"
 TAUPE = "#A5978B"
 MAUVE_BARK = "#5C4742"
@@ -488,35 +495,78 @@ def build_chart_options(
     }
 
 
-def summary_rows(
+def build_qc_summary(
     l2: xr.Dataset,
     names: list[str],
     start: str,
     end: str,
-) -> list[dict[str, int | str]]:
-    """QC summary for the selected variables and date range."""
+    applied: AppliedQCSummary | None = None,
+) -> tuple[dict[str, int], list[dict[str, int | str]]]:
+    """Return record counts and final QC causes for the selected variables."""
     sub = _select_date_range(l2, start, end)
-    rows = []
-    for name in names:
-        flag_name = f"{name}_QCFlag"
-        if flag_name in sub:
-            flags = np.asarray(sub[flag_name].to_numpy(), dtype=int)
-            n_records = flags.size
-            n_flagged = int((~np.isin(flags, GOOD_CODES)).sum())
-        else:
-            n_records = sub.sizes["time"]
-            n_flagged = 0
+    record_counts: dict[str, int] = {}
+    rows: list[dict[str, int | str]] = []
+    if applied is not None and l2.attrs.get("qc_summary_id") != applied["dataset_id"]:
+        applied = None
+
+    def append_row(
+        name: str, check: str, label: str, count: int | None, n_records: int
+    ) -> None:
         rows.append(
             {
+                "id": f"{name}:{check}",
                 "variable": name,
-                "records": n_records,
-                "flagged": n_flagged,
-                "flagged_pct": f"{100 * n_flagged / n_records:.1f}%"
+                "check": f"{name}: {label}" if len(names) > 1 else label,
+                "flagged": count if count is not None else "N/A",
+                "flagged_pct": "N/A"
+                if count is None
+                else f"{100 * count / n_records:.1f}%"
                 if n_records
                 else "0%",
             }
         )
-    return rows
+
+    for name in names:
+        flag_name = f"{name}_QCFlag"
+        flags = (
+            np.asarray(sub[flag_name].to_numpy(), dtype=int)
+            if flag_name in sub
+            else None
+        )
+        n_records = flags.size if flags is not None else sub.sizes["time"]
+        record_counts[name] = n_records
+
+        append_row(
+            name,
+            "total",
+            "Total",
+            int((~np.isin(flags, GOOD_CODES)).sum()) if flags is not None else None,
+            n_records,
+        )
+        if applied is None:
+            continue
+
+        codes = applied["flag_codes"]
+        checks = applied["checks"].get(name, [])
+        for check in checks:
+            count = int((flags == codes[check]).sum()) if flags is not None else None
+            append_row(
+                name,
+                check,
+                CHECK_LABELS.get(check, check.replace("_", " ").capitalize()),
+                count,
+                n_records,
+            )
+        if flags is not None:
+            missing = int((flags == codes["missing"]).sum())
+            if missing:
+                append_row(name, "missing", "Missing", missing, n_records)
+            attributed_codes = [*GOOD_CODES, codes["missing"]]
+            attributed_codes.extend(codes[check] for check in checks)
+            other = int((~np.isin(flags, attributed_codes)).sum())
+            if other:
+                append_row(name, "other", "Other QC flags", other, n_records)
+    return record_counts, rows
 
 
 def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> None:
@@ -833,17 +883,18 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         ui.label("QC summary for the selected range").classes(
                             "text-sm font-semibold"
                         )
+                        summary_records = ui.label().classes("text-xs text-gray-600")
+                        ui.label(
+                            "Counts show the final recorded QC cause; "
+                            "date exclusions are grouped."
+                        ).classes("text-xs text-gray-600")
+                        summary_status = ui.label().classes("text-xs text-gray-600")
                         summary_table = ui.table(
                             columns=[
                                 {
-                                    "name": "variable",
-                                    "label": "Variable",
-                                    "field": "variable",
-                                },
-                                {
-                                    "name": "records",
-                                    "label": "Records",
-                                    "field": "records",
+                                    "name": "check",
+                                    "label": "Check",
+                                    "field": "check",
                                 },
                                 {
                                     "name": "flagged",
@@ -857,7 +908,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 },
                             ],
                             rows=[],
-                            row_key="variable",
+                            row_key="id",
                         ).props(
                             'table-header-class="bg-grey-2 text-grey-8" '
                             "dense flat"
@@ -965,6 +1016,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         resolved_config = provider.resolved_l2_config(site)
         applied_ranges = provider.applied_range_checks(site)
         applied_exclusions = provider.applied_exclude_dates(site)
+        applied_summary = provider.applied_qc_summary(site)
         range_drafts: dict[str, dict[str, Any]] = {}
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
 
@@ -1592,7 +1644,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
             def poll_job() -> None:
                 nonlocal l1, l2, meta, resolved_config
-                nonlocal applied_ranges, applied_exclusions
+                nonlocal applied_ranges, applied_exclusions, applied_summary
                 try:
                     status = provider.job_status(job_id)
                 except ValueError as exc:
@@ -1624,6 +1676,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 resolved_config = provider.resolved_l2_config(site)
                 applied_ranges = provider.applied_range_checks(site)
                 applied_exclusions = provider.applied_exclude_dates(site)
+                applied_summary = provider.applied_qc_summary(site)
                 refresh(rebuild_checks=True)
                 range_job_status.set_text("L2 run complete; dataset refreshed.")
                 ui.notify("L2 checks applied.")
@@ -1659,7 +1712,26 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     "min-height: 0;"
                 )
 
-            summary_table.rows = summary_rows(l2, [variable], start, end)
+            summary_available = (
+                applied_summary is not None
+                and l2.attrs.get("qc_summary_id") == applied_summary["dataset_id"]
+            )
+            if not summary_available:
+                summary_status.set_text(
+                    "Applied-check details unavailable for this dataset. "
+                    "Run L2 to record them."
+                )
+            elif f"{variable}_QCFlag" not in l2:
+                summary_status.set_text("QC flags are unavailable for this variable.")
+            else:
+                summary_status.set_text("")
+            record_counts, rows = build_qc_summary(
+                l2, [variable], start, end, applied_summary
+            )
+            summary_records.set_text(
+                f"Records in selected range: {record_counts[variable]}"
+            )
+            summary_table.rows = rows
             summary_table.update()
 
         var_select.on_value_change(lambda _event: refresh(rebuild_checks=True))

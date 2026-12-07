@@ -9,7 +9,17 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from .provider import annual_subset
+from .provider import AppliedQCSummary, annual_subset
+
+FAKE_QC_FLAG_CODES = {
+    "missing": 1,
+    "range_check": 2,
+    "exclude_dates": 6,
+    "flag_check": 9,
+    "corrected": 10,
+    "dependency_check": 23,
+    "mad_filter": 24,
+}
 
 
 class FakeProvider:
@@ -20,6 +30,8 @@ class FakeProvider:
         self.jobs: dict[str, dict[str, Any]] = {}
         self._applied_ranges: dict[str, dict[str, Any]] | None = None
         self._applied_exclusions: dict[str, list[dict[str, Any]]] | None = None
+        self._applied_summary: AppliedQCSummary | None = None
+        self._dataset_revision = 0
 
     def list_sites(self) -> list[str]:
         return ["TestSite"]
@@ -61,6 +73,18 @@ class FakeProvider:
             for name, windows in self._applied_exclusions.items()
         }
 
+    def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+        if self._applied_summary is None:
+            return None
+        return {
+            "dataset_id": self._applied_summary["dataset_id"],
+            "checks": {
+                name: list(checks)
+                for name, checks in self._applied_summary["checks"].items()
+            },
+            "flag_codes": dict(self._applied_summary["flag_codes"]),
+        }
+
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         self.config = dict(cfg)
         return f"{site}:revision-1"
@@ -97,6 +121,30 @@ class FakeProvider:
                 window.get("enabled", True) for window in spec.get("exclude_dates", [])
             )
         }
+        self._dataset_revision += 1
+        checks: dict[str, list[str]] = {}
+        for variable in set(self.config) | {"Fco2"}:
+            spec = self.config.get(variable, {})
+            checks[variable] = [
+                check
+                for check in FAKE_QC_FLAG_CODES
+                if (
+                    (check == "range_check" and variable in self._applied_ranges)
+                    or (
+                        check == "exclude_dates"
+                        and variable in self._applied_exclusions
+                    )
+                    or (
+                        check in {"flag_check", "dependency_check", "mad_filter"}
+                        and spec.get(check) is not None
+                    )
+                )
+            ]
+        self._applied_summary = {
+            "dataset_id": str(self._dataset_revision),
+            "checks": checks,
+            "flag_codes": dict(FAKE_QC_FLAG_CODES),
+        }
         return job_id
 
     def job_status(self, job_id: str) -> dict[str, Any]:
@@ -119,7 +167,15 @@ class FakeProvider:
                 "Fco2_QCFlag": ("time", np.zeros(10, dtype=int)),
             },
             coords={"time": time},
-            attrs={"processing_level": level, "time_step": 30},
+            attrs={
+                "processing_level": level,
+                "time_step": 30,
+                **(
+                    {"qc_summary_id": str(self._dataset_revision)}
+                    if level == "L2"
+                    else {}
+                ),
+            },
         )
         if start is not None or end is not None:
             ds = ds.sel(time=slice(start, end))
