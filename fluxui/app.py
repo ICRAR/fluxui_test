@@ -346,8 +346,6 @@ def _float_bounds(value: dict[str, Any] | None) -> dict[str, float] | None:
         upper_f = float(upper)
     except (TypeError, ValueError):
         return None
-    lower_f = round(lower_f, 2)
-    upper_f = round(upper_f, 2)
     if not np.isfinite(lower_f) or not np.isfinite(upper_f) or lower_f >= upper_f:
         return None
     return {"lower": lower_f, "upper": upper_f}
@@ -367,7 +365,16 @@ def effective_range_bounds(
         if draft.get("use_default"):
             default = range_info.get("default_value") if range_info else None
             return _float_bounds(default)
-        return _float_bounds(draft)
+        draft_lower = draft.get("lower")
+        draft_upper = draft.get("upper")
+        if draft_lower is None or draft_upper is None:
+            return None
+        return _float_bounds(
+            {
+                "lower": round(float(draft_lower), 2),
+                "upper": round(float(draft_upper), 2),
+            }
+        )
     current = range_info["value"] if range_info else None
     if current is not None:
         return _float_bounds(current)

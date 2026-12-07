@@ -252,6 +252,22 @@ class TestRangeCheckGraph(unittest.TestCase):
             {"lower": -5.0, "upper": 5.0},
         )
 
+    def test_resolved_bounds_preserve_sub_cent_precision(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": 1.001, "upper": 1.004},
+                    }
+                }
+            }
+        }
+
+        self.assertEqual(
+            effective_range_bounds("Fco2", resolved, {}, {}),
+            {"lower": 1.001, "upper": 1.004},
+        )
+
     def test_data_bounds_exclude_range_check_values(self) -> None:
         self.assertEqual(
             chart_data_bounds(
