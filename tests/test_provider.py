@@ -79,6 +79,29 @@ class TestFakeProvider(unittest.TestCase):
 
 
 class TestAnnualExport(unittest.TestCase):
+    def test_open_dataset_does_not_reuse_file_after_atomic_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            path = processed / "TestSite_L2.nc"
+            original = xr.Dataset(
+                {"Fco2": ("time", [5.0, 40.0])},
+                coords={"time": pd.date_range("2025-01-01", periods=2)},
+            )
+            replacement = original.copy(deep=True)
+            replacement["Fco2"][:] = [5.0, 20.0]
+            original.to_netcdf(path)
+
+            provider = LocalProvider(data_root=root)
+            stale = provider.open_dataset("TestSite", "L2")
+            replacement.to_netcdf(path.with_suffix(".tmp.nc"))
+            path.with_suffix(".tmp.nc").replace(path)
+            refreshed = provider.open_dataset("TestSite", "L2")
+
+            self.assertEqual(float(stale["Fco2"].max()), 40.0)
+            self.assertEqual(float(refreshed["Fco2"].max()), 20.0)
+
     def test_exports_only_requested_calendar_year(self) -> None:
         times = pd.to_datetime(
             [

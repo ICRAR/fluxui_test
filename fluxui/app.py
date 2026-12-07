@@ -382,6 +382,24 @@ def effective_range_bounds(
     return _float_bounds(site_range)
 
 
+def graph_range_bounds(
+    variable: str,
+    applied_ranges: dict[str, dict[str, Any]] | None,
+    range_drafts: dict[str, dict[str, Any]],
+    resolved_config: dict[str, dict[str, Any]],
+    overrides: dict[str, Any],
+) -> dict[str, float] | None:
+    """Return an edit preview or the range applied to the loaded dataset."""
+    draft = range_drafts.get(variable)
+    if draft is not None:
+        return effective_range_bounds(
+            variable, resolved_config, overrides, range_drafts
+        )
+    if applied_ranges is not None:
+        return _float_bounds(applied_ranges.get(variable))
+    return effective_range_bounds(variable, resolved_config, overrides, range_drafts)
+
+
 def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
     """Build draggable green lower/upper bound lines for the chart."""
     elements: list[dict[str, Any]] = []
@@ -1865,6 +1883,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     )
 
         def save_check_draft() -> bool:
+            nonlocal resolved_config, overrides
             try:
                 range_changes = range_draft_changes(range_drafts)
                 if not range_changes and not exclusion_drafts:
@@ -1879,7 +1898,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
             range_drafts.clear()
             exclusion_drafts.clear()
+            resolved_config = provider.resolved_l2_config(site)
+            overrides = provider.load_l2_config(site)
             range_job_status.set_text(f"Draft saved ({revision}).")
+            refresh(rebuild_checks=True)
             return True
 
         def apply_ranges() -> None:
@@ -1952,8 +1974,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 )
                 return
 
-            range_bounds = effective_range_bounds(
-                variable, resolved_config, overrides, range_drafts
+            range_bounds = graph_range_bounds(
+                variable,
+                applied_ranges,
+                range_drafts,
+                resolved_config,
+                overrides,
             )
             data_bounds = chart_data_bounds(
                 l2,
@@ -1994,13 +2020,20 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         new_value = round(float(value), 2)
                     except (TypeError, ValueError):
                         return
-                    bounds = effective_range_bounds(
+                    graph_bounds = graph_range_bounds(
+                        variable,
+                        applied_ranges,
+                        range_drafts,
+                        resolved_config,
+                        overrides,
+                    )
+                    edit_bounds = effective_range_bounds(
                         variable, resolved_config, overrides, range_drafts
                     )
-                    if bounds is None:
+                    if graph_bounds is None or edit_bounds is None:
                         return
-                    lower = bounds["lower"]
-                    upper = bounds["upper"]
+                    lower = edit_bounds["lower"]
+                    upper = edit_bounds["upper"]
                     if name == "lower":
                         lower = new_value
                     else:
@@ -2016,7 +2049,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         )
                         ui.run_javascript(
                             range_line_position_javascript(
-                                chart.id, name, bounds[name], bounds
+                                chart.id,
+                                name,
+                                graph_bounds[name],
+                                graph_bounds,
                             )
                         )
                         return

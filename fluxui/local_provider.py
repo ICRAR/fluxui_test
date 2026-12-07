@@ -574,10 +574,11 @@ class LocalProvider:
             raise FileNotFoundError(
                 f"{level} data not found for {site}: {path}. Run a build first."
             )
-        dataset = xr.open_dataset(path).load()
+        with xr.open_dataset(path, cache=False) as dataset:
+            loaded = dataset.load().copy(deep=True)
         if start is not None or end is not None:
-            dataset = dataset.sel(time=slice(start, end))
-        return dataset
+            loaded = loaded.sel(time=slice(start, end))
+        return loaded
 
     def export_nc(self, site: str, level: str, year: int) -> bytes:
         dataset = self.open_dataset(site, level)

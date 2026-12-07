@@ -13,6 +13,7 @@ from fluxui.app import (
     build_chart_options,
     chart_data_bounds,
     effective_range_bounds,
+    graph_range_bounds,
     splitter_toggle_state,
     summary_rows,
     variable_metadata,
@@ -266,6 +267,69 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertEqual(
             effective_range_bounds("Fco2", resolved, {}, {}),
             {"lower": 1.001, "upper": 1.004},
+        )
+
+    def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -40.0, "upper": 40.0},
+                        "default_value": {"lower": -25.0, "upper": 100.0},
+                    }
+                }
+            }
+        }
+        saved_override = {
+            "Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}
+        }
+        applied = {
+            "Fco2": {
+                "lower": -25.0,
+                "upper": 100.0,
+                "source": "default",
+            }
+        }
+
+        self.assertEqual(
+            graph_range_bounds(
+                "Fco2", applied, {}, resolved, saved_override
+            ),
+            {"lower": -25.0, "upper": 100.0},
+        )
+        self.assertEqual(
+            effective_range_bounds("Fco2", resolved, saved_override, {}),
+            {"lower": -40.0, "upper": 40.0},
+        )
+        self.assertEqual(
+            graph_range_bounds(
+                "Fco2",
+                applied,
+                {"Fco2": {"use_default": False, "lower": -30, "upper": 35}},
+                resolved,
+                saved_override,
+            ),
+            {"lower": -30.0, "upper": 35.0},
+        )
+
+    def test_editor_bound_preserves_saved_other_side_for_a_graph_drag(self) -> None:
+        saved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -40.0, "upper": 40.0},
+                        "default_value": {"lower": -25.0, "upper": 100.0},
+                    }
+                }
+            }
+        }
+        overrides = {
+            "Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}
+        }
+
+        self.assertEqual(
+            effective_range_bounds("Fco2", saved, overrides, {}),
+            {"lower": -40.0, "upper": 40.0},
         )
 
     def test_data_bounds_exclude_range_check_values(self) -> None:
