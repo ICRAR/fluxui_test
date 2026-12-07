@@ -177,7 +177,7 @@ The current viewer provides:
 - a QC-flag summary for the selected date range
 - effective L2 checks with read-only fluxcore range defaults, editable
   site-specific range overrides, editable date-exclusion windows, and draggable
-  green range-check bounds on the graph
+  green range-check bounds that can be toggled on and off
 - draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 

@@ -224,9 +224,15 @@ class TestRangeCheckGraph(unittest.TestCase):
                 "Fco2",
                 resolved,
                 {},
-                {"Fco2": {"use_default": False, "lower": -3, "upper": 7}},
+                {
+                    "Fco2": {
+                        "use_default": False,
+                        "lower": -3.004,
+                        "upper": 7.006,
+                    }
+                },
             ),
-            {"lower": -3.0, "upper": 7.0},
+            {"lower": -3.0, "upper": 7.01},
         )
         self.assertEqual(
             effective_range_bounds(

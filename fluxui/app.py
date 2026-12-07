@@ -123,8 +123,8 @@ def update_range_overrides(
                     updated.pop(variable)
             continue
 
-        lower = float(bounds["lower"])
-        upper = float(bounds["upper"])
+        lower = round(float(bounds["lower"]), 2)
+        upper = round(float(bounds["upper"]), 2)
         if not np.isfinite(lower) or not np.isfinite(upper) or lower >= upper:
             raise ValueError(
                 f"{variable}: range bounds must be finite and lower must be "
@@ -309,7 +309,10 @@ def range_draft_changes(
         upper = draft.get("upper")
         if lower is None or upper is None:
             raise ValueError(f"Enter both range bounds for {variable}")
-        changes[variable] = {"lower": float(lower), "upper": float(upper)}
+        changes[variable] = {
+            "lower": round(float(lower), 2),
+            "upper": round(float(upper), 2),
+        }
     return changes
 
 
@@ -343,11 +346,9 @@ def _float_bounds(value: dict[str, Any] | None) -> dict[str, float] | None:
         upper_f = float(upper)
     except (TypeError, ValueError):
         return None
-    if (
-        not np.isfinite(lower_f)
-        or not np.isfinite(upper_f)
-        or lower_f >= upper_f
-    ):
+    lower_f = round(lower_f, 2)
+    upper_f = round(upper_f, 2)
+    if not np.isfinite(lower_f) or not np.isfinite(upper_f) or lower_f >= upper_f:
         return None
     return {"lower": lower_f, "upper": upper_f}
 
@@ -412,13 +413,14 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                 ),
                 ":ondrag": (
                     "function (event) { const chart = window.__fluxuiRangeChart; "
-                    "if (chart) { window.__fluxuiRangeDragValue = "
-                    "chart.convertFromPixel({yAxisIndex: 0}, event.offsetY); } }"
+                    "if (chart) { window.__fluxuiRangeDragValue = Math.round("
+                    "chart.convertFromPixel({yAxisIndex: 0}, event.offsetY) "
+                    "* 100) / 100; } }"
                 ),
                 ":ondragend": (
                     "function () { const chart = window.__fluxuiRangeChart; "
                     "if (!chart) return; const value = "
-                    "Number(Number(window.__fluxuiRangeDragValue).toPrecision(6)); "
+                    "Math.round(Number(window.__fluxuiRangeDragValue) * 100) / 100; "
                     f"window.__fluxuiRangeBounds['{bound_name}'] = value; "
                     "window.__fluxuiRangeDragging = false; "
                     "const id = window.__fluxuiRangeChartId; "
@@ -431,7 +433,9 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
     return elements
 
 
-def range_drag_javascript(chart_id: int, bounds: dict[str, float]) -> str:
+def range_drag_javascript(
+    chart_id: int, bounds: dict[str, float], visible: bool = True
+) -> str:
     """Position the draggable range lines and keep them aligned on resize."""
     return f"""
     (() => {{
@@ -445,7 +449,25 @@ def range_drag_javascript(chart_id: int, bounds: dict[str, float]) -> str:
         window.__fluxuiRangeChart = chart;
         window.__fluxuiRangeChartId = id;
         window.__fluxuiRangeBounds = {{ lower: lower, upper: upper }};
+        window.__fluxuiRangeVisible = {str(visible).lower()};
         window.__fluxuiRangeDragging = false;
+        window.__fluxuiRangeGroups = {{}};
+        const syncVisibility = () => {{
+          const zr = chart.getZr();
+          if (!zr) return;
+          const groups = window.__fluxuiRangeGroups;
+          for (const name of ['range-lower', 'range-upper']) {{
+            if (!groups[name]) {{
+              groups[name] = zr.storage.getDisplayList().find(
+                element => element.parent?.id === name
+              )?.parent;
+            }}
+            const group = groups[name];
+            if (group) {{
+              window.__fluxuiRangeVisible ? group.show() : group.hide();
+            }}
+          }}
+        }};
         const apply = () => {{
           if (window.__fluxuiRangeDragging) return;
           if (window.__fluxuiRangeChart !== chart || chart.isDisposed()) return;
@@ -465,14 +487,27 @@ def range_drag_javascript(chart_id: int, bounds: dict[str, float]) -> str:
           chart.setOption({{
             graphic: [{{
               elements: [
-                {{ id: 'range-lower', top: yLower }},
-                {{ id: 'range-upper', top: yUpper }}
+                {{
+                  id: 'range-lower',
+                  top: yLower,
+                  invisible: !window.__fluxuiRangeVisible
+                }},
+                {{
+                  id: 'range-upper',
+                  top: yUpper,
+                  invisible: !window.__fluxuiRangeVisible
+                }}
               ]
             }}]
           }});
+          syncVisibility();
         }};
-        chart.on('finished', apply);
+        chart.on('finished', () => {{
+          apply();
+          syncVisibility();
+        }});
         apply();
+        syncVisibility();
         window.__fluxuiRangeObserver?.disconnect();
         window.__fluxuiRangeObserver = new ResizeObserver(apply);
         window.__fluxuiRangeObserver.observe(comp.$el);
@@ -499,6 +534,20 @@ def range_line_position_javascript(
       chart.setOption({{
         graphic: [{{elements: [{{id: 'range-{bound_name}', top: y}}]}}]
       }});
+    }})();
+    """
+
+
+def range_visibility_javascript(chart_id: int, visible: bool) -> str:
+    """Show or hide both range lines without changing the plotted data."""
+    return f"""
+    (() => {{
+      const chart = getElement({chart_id})?.chart;
+      if (!chart || window.__fluxuiRangeChart !== chart) return;
+      window.__fluxuiRangeVisible = {str(visible).lower()};
+      for (const group of Object.values(window.__fluxuiRangeGroups || {{}})) {{
+        window.__fluxuiRangeVisible ? group.show() : group.hide();
+      }}
     }})();
     """
 
@@ -1135,6 +1184,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         applied_exclusions = provider.applied_exclude_dates(site)
         range_drafts: dict[str, dict[str, Any]] = {}
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
+        range_visibility: dict[str, bool] = {}
+        chart_ref: dict[str, Any] = {}
         overrides = provider.load_l2_config(site)
 
         def render_checks(selected: str | list[str] | None) -> None:
@@ -1281,11 +1332,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         lower_input = ui.number(
                             label="Lower",
                             value=initial.get("lower") if initial else None,
-                        ).props("dense").classes("flex-1 config-input")
+                        ).props("dense step=0.01").classes("flex-1 config-input")
                         upper_input = ui.number(
                             label="Upper",
                             value=initial.get("upper") if initial else None,
-                        ).props("dense").classes("flex-1 config-input")
+                        ).props("dense step=0.01").classes("flex-1 config-input")
                     if source != "site":
                         lower_input.disable()
                         upper_input.disable()
@@ -1299,10 +1350,20 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         variable_name: str = variable,
                         row_state: dict[str, Any] = state,
                     ) -> None:
+                        lower = row_state["lower"].value
+                        upper = row_state["upper"].value
+                        if lower is not None:
+                            lower = round(float(lower), 2)
+                            if row_state["lower"].value != lower:
+                                row_state["lower"].set_value(lower)
+                        if upper is not None:
+                            upper = round(float(upper), 2)
+                            if row_state["upper"].value != upper:
+                                row_state["upper"].set_value(upper)
                         range_drafts[variable_name] = {
                             "use_default": row_state["use_default"],
-                            "lower": row_state["lower"].value,
-                            "upper": row_state["upper"].value,
+                            "lower": lower,
+                            "upper": upper,
                         }
                         update_group_caption()
                         refresh()
@@ -1316,71 +1377,109 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     lower_input.on_value_change(persist_input_change)
                     upper_input.on_value_change(persist_input_change)
 
-                    if state["use_default"]:
-                        override_button = add_action_button(
-                            "edit", "Override for site"
+                    with ui.row().classes("items-center no-wrap gap-1"):
+                        lines_visible = range_visibility.get(variable, True)
+                        visibility_button = add_action_button(
+                            "visibility" if lines_visible else "visibility_off",
+                            (
+                                "Hide range lines"
+                                if lines_visible
+                                else "Show range lines"
+                            ),
                         )
 
-                        def enable_override(
+                        def toggle_range_visibility(
                             _event: Any,
-                            row_state: dict[str, Any] = state,
-                            lower: Any = lower_input,
-                            upper: Any = upper_input,
-                            button: Any = override_button,
-                            label: Any = source_label,
                             variable_name: str = variable,
+                            button: Any = visibility_button,
                         ) -> None:
-                            row_state["use_default"] = False
-                            lower.enable()
-                            upper.enable()
-                            button.disable()
-                            label.set_text("Site override (draft)")
-                            range_drafts[variable_name] = {
-                                "use_default": False,
-                                "lower": lower.value,
-                                "upper": upper.value,
-                            }
-                            update_group_caption()
-                            refresh()
-
-                        override_button.on_click(enable_override)
-                    else:
-                        reset_label = (
-                            "Use Fluxcore default"
-                            if default is not None
-                            else "Remove site override"
-                        )
-                        reset_button = add_action_button(
-                            "restore" if default is not None else "delete_outline",
-                            reset_label,
-                        )
-
-                        def reset_override(
-                            _event: Any,
-                            row_state: dict[str, Any] = state,
-                            lower: Any = lower_input,
-                            upper: Any = upper_input,
-                            label: Any = source_label,
-                            inherited: dict[str, Any] | None = default,
-                            save_draft: Any = persist_draft,
-                        ) -> None:
-                            row_state["use_default"] = True
-                            if inherited is not None:
-                                lower.set_value(inherited["lower"])
-                                upper.set_value(inherited["upper"])
-                            else:
-                                lower.set_value(None)
-                                upper.set_value(None)
-                            lower.disable()
-                            upper.disable()
-                            label.set_text(
-                                "Fluxcore default (draft)"
-                                if inherited is not None
-                                else "No range check (draft)"
+                            visible = not range_visibility.get(variable_name, True)
+                            range_visibility[variable_name] = visible
+                            button.set_icon(
+                                "visibility" if visible else "visibility_off"
                             )
-                            save_draft()
+                            button.props(
+                                f'aria-label="'
+                                f'{"Hide" if visible else "Show"} range lines"'
+                            )
+                            button.tooltip(
+                                "Hide range lines" if visible else "Show range lines"
+                            )
+                            chart = chart_ref.get(variable_name)
+                            if chart is not None:
+                                ui.run_javascript(
+                                    range_visibility_javascript(chart.id, visible)
+                                )
 
-                        reset_button.on_click(reset_override)
+                        visibility_button.on_click(toggle_range_visibility)
+
+                        if state["use_default"]:
+                            override_button = add_action_button(
+                                "edit", "Override for site"
+                            )
+
+                            def enable_override(
+                                _event: Any,
+                                row_state: dict[str, Any] = state,
+                                lower: Any = lower_input,
+                                upper: Any = upper_input,
+                                button: Any = override_button,
+                                label: Any = source_label,
+                                variable_name: str = variable,
+                            ) -> None:
+                                row_state["use_default"] = False
+                                lower.enable()
+                                upper.enable()
+                                button.disable()
+                                label.set_text("Site override (draft)")
+                                range_drafts[variable_name] = {
+                                    "use_default": False,
+                                    "lower": lower.value,
+                                    "upper": upper.value,
+                                }
+                                update_group_caption()
+                                refresh()
+
+                            override_button.on_click(enable_override)
+                        else:
+                            reset_label = (
+                                "Use Fluxcore default"
+                                if default is not None
+                                else "Remove site override"
+                            )
+                            reset_button = add_action_button(
+                                "restore"
+                                if default is not None
+                                else "delete_outline",
+                                reset_label,
+                            )
+
+                            def reset_override(
+                                _event: Any,
+                                row_state: dict[str, Any] = state,
+                                lower: Any = lower_input,
+                                upper: Any = upper_input,
+                                label: Any = source_label,
+                                inherited: dict[str, Any] | None = default,
+                                save_draft: Any = persist_draft,
+                            ) -> None:
+                                row_state["use_default"] = True
+                                if inherited is not None:
+                                    lower.set_value(inherited["lower"])
+                                    upper.set_value(inherited["upper"])
+                                else:
+                                    lower.set_value(None)
+                                    upper.set_value(None)
+                                lower.disable()
+                                upper.disable()
+                                label.set_text(
+                                    "Fluxcore default (draft)"
+                                    if inherited is not None
+                                    else "No range check (draft)"
+                                )
+                                save_draft()
+
+                            reset_button.on_click(reset_override)
 
             def applied_exclusion_help(
                 windows: list[dict[str, Any]],
@@ -1798,6 +1897,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 chart = ui.echart(dict(options)).classes("w-full h-full").style(
                     "min-height: 0;"
                 )
+                chart_ref[variable] = chart
 
                 def handle_range_drag(event: Any) -> None:
                     payload = event.args
@@ -1810,7 +1910,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     ):
                         return
                     try:
-                        new_value = float(f"{float(value):.6g}")
+                        new_value = round(float(value), 2)
                     except (TypeError, ValueError):
                         return
                     bounds = effective_range_bounds(
@@ -1858,7 +1958,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 )
 
             if range_bounds is not None:
-                ui.run_javascript(range_drag_javascript(chart.id, range_bounds))
+                ui.run_javascript(
+                    range_drag_javascript(
+                        chart.id,
+                        range_bounds,
+                        range_visibility.get(variable, True),
+                    )
+                )
             else:
                 ui.run_javascript(
                     "window.__fluxuiRangeObserver?.disconnect(); "
