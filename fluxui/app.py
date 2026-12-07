@@ -134,6 +134,25 @@ def update_range_overrides(
     return updated
 
 
+def update_range_enabled(
+    config: dict[str, Any], drafts: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Keep the range switch independent of the site's bounds override."""
+    updated = deepcopy(config)
+    for variable, draft in drafts.items():
+        if "enabled" not in draft:
+            continue
+        if draft["enabled"]:
+            spec = updated.get(variable)
+            if spec is not None:
+                spec.pop("range_check_enabled", None)
+                if not spec:
+                    updated.pop(variable)
+        else:
+            updated.setdefault(variable, {})["range_check_enabled"] = False
+    return updated
+
+
 def update_exclude_dates(
     config: dict[str, Any],
     changes: dict[str, list[dict[str, Any]]],
@@ -149,7 +168,7 @@ def update_exclude_dates(
                     updated.pop(variable)
             continue
 
-        normalized: list[dict[str, str | None]] = []
+        normalized: list[dict[str, str | bool | None]] = []
         for index, window in enumerate(windows, start=1):
             bounds: dict[str, datetime | None] = {}
             for name in ("start", "end"):
@@ -181,13 +200,14 @@ def update_exclude_dates(
                     )
 
             comment = str(window.get("comment") or "").strip() or None
-            normalized.append(
-                {
-                    "start": start.isoformat(sep=" ") if start is not None else None,
-                    "end": end.isoformat(sep=" ") if end is not None else None,
-                    "comment": comment,
-                }
-            )
+            result: dict[str, str | bool | None] = {
+                "start": start.isoformat(sep=" ") if start is not None else None,
+                "end": end.isoformat(sep=" ") if end is not None else None,
+                "comment": comment,
+            }
+            if not window.get("enabled", True):
+                result["enabled"] = False
+            normalized.append(result)
 
         updated.setdefault(variable, {})["exclude_dates"] = normalized
     return updated
@@ -227,6 +247,7 @@ def _exclusion_windows_signature(
             _normalized_exclusion_bound(window.get("end")),
         )
         for window in windows
+        if window.get("enabled", True)
     }
 
 
@@ -706,10 +727,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 width: 32px;
                 min-width: 32px;
               }
-              .compact-check-group .q-card > .row:first-child {
+              .compact-check-group .q-card > .row:nth-child(2) {
                 padding-left: 32px;
               }
-              .compact-check-group .q-card > div:first-child {
+              .compact-check-group .q-card > div:nth-child(2) {
                 padding-left: 32px;
                 min-width: 0;
                 overflow: hidden;
@@ -961,8 +982,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             overrides = provider.load_l2_config(site)
             variables = selected_check_variables(selected)
             grid_style = (
-                "min-width: max(100%, 1080px); display: grid; "
-                "grid-template-columns: 207px minmax(36rem, 1fr) 160px 100px; "
+                "min-width: max(100%, 1200px); display: grid; "
+                "grid-template-columns: 72px 175px minmax(36rem, 1fr) 160px 100px; "
                 "align-items: center; column-gap: 8px;"
             )
 
@@ -991,6 +1012,15 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         current_range = (overrides.get(variable) or {}).get(
                             "range_check"
                         )
+                range_enabled = (
+                    draft_range.get("enabled", True)
+                    if draft_range is not None
+                    else (overrides.get(variable) or {}).get(
+                        "range_check_enabled", True
+                    )
+                )
+                if not range_enabled:
+                    current_range = None
 
                 draft_windows = exclusion_drafts.get(variable)
                 if draft_windows is not None:
@@ -1062,6 +1092,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     )
 
                 state: dict[str, Any] = {"use_default": use_default}
+                enabled = (
+                    draft.get("enabled", True)
+                    if draft is not None
+                    else (overrides.get(variable) or {}).get(
+                        "range_check_enabled", True
+                    )
+                )
                 range_help = (
                     "Flags values below the lower bound or above the "
                     "upper bound. Values equal to either bound are retained."
@@ -1085,6 +1122,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     f"{grid_style} min-width: 0; width: 100%; "
                     "padding-left: 12px;"
                 ):
+                    enabled_checkbox = ui.checkbox(value=enabled).props(
+                        f'aria-label="Enable range check for {variable}"'
+                    )
+                    enabled_checkbox.tooltip(
+                        "Enable or disable this range check on the next L2 run."
+                    )
                     with ui.row().classes("items-center no-wrap gap-1"):
                         ui.label("Range check").classes("text-sm whitespace-nowrap")
                         add_help_button(
@@ -1119,17 +1162,19 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "use_default": row_state["use_default"],
                             "lower": row_state["lower"].value,
                             "upper": row_state["upper"].value,
+                            "enabled": enabled_checkbox.value,
                         }
                         update_group_caption()
 
                     def persist_input_change(
                         _event: Any,
-                        save_draft: Any = persist_draft,
+                        save_draft: Callable[[], None] = persist_draft,
                     ) -> None:
                         save_draft()
 
                     lower_input.on_value_change(persist_input_change)
                     upper_input.on_value_change(persist_input_change)
+                    enabled_checkbox.on_value_change(persist_input_change)
 
                     if state["use_default"]:
                         override_button = add_action_button(
@@ -1143,19 +1188,14 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             upper: Any = upper_input,
                             button: Any = override_button,
                             label: Any = source_label,
-                            variable_name: str = variable,
+                            save_draft: Callable[[], None] = persist_draft,
                         ) -> None:
                             row_state["use_default"] = False
                             lower.enable()
                             upper.enable()
                             button.disable()
                             label.set_text("Site override (draft)")
-                            range_drafts[variable_name] = {
-                                "use_default": False,
-                                "lower": lower.value,
-                                "upper": upper.value,
-                            }
-                            update_group_caption()
+                            save_draft()
 
                         override_button.on_click(enable_override)
                     else:
@@ -1176,7 +1216,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             upper: Any = upper_input,
                             label: Any = source_label,
                             inherited: dict[str, Any] | None = default,
-                            save_draft: Any = persist_draft,
+                            save_draft: Callable[[], None] = persist_draft,
                         ) -> None:
                             row_state["use_default"] = True
                             if inherited is not None:
@@ -1258,6 +1298,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "start": item["start"].value,
                             "end": item["end"].value,
                             "comment": item["comment"].value,
+                            "enabled": item["enabled"].value,
                         }
                         for item in controls
                     ]
@@ -1270,7 +1311,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 ) -> None:
                     persist_exclusion_draft(variable_name, widgets)
                     exclusion_drafts[variable_name].append(
-                        {"start": "", "end": "", "comment": ""}
+                        {"start": "", "end": "", "comment": "", "enabled": True}
                     )
                     render_checks(var_select.value or [])
 
@@ -1279,6 +1320,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"{grid_style} min-width: 0; width: 100%; "
                         "padding-left: 12px;"
                     ):
+                        ui.label("")
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -1305,6 +1347,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"{grid_style} min-width: 0; width: 100%; "
                         "padding-left: 12px;"
                     ):
+                        enabled_checkbox = ui.checkbox(
+                            value=window.get("enabled", True)
+                        ).props(
+                            f'aria-label="Enable exclusion window '
+                            f'{window_index + 1} for {variable}"'
+                        )
+                        enabled_checkbox.tooltip(
+                            "Enable or disable this exclusion window "
+                            "on the next L2 run."
+                        )
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -1360,6 +1412,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 "start": start_input,
                                 "end": end_input,
                                 "comment": comment_input,
+                                "enabled": enabled_checkbox,
                             }
                             window_widgets.append(controls)
                             start_input.on_value_change(persist_exclusion_change)
@@ -1367,6 +1420,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             comment_input.on_value_change(
                                 persist_exclusion_change
                             )
+                            enabled_checkbox.on_value_change(persist_exclusion_change)
 
                             def remove_exclusion_window(
                                 _event: Any,
@@ -1393,7 +1447,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 else:
                     table_frame = ui.column().classes(
                         "w-full flex-1 min-h-0 gap-0 overflow-visible"
-                    ).style("min-width: max(100%, 1080px);")
+                    ).style("min-width: max(100%, 1200px);")
                     with table_frame:
                         with ui.row().classes(
                             "w-full items-center shrink-0"
@@ -1403,6 +1457,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             f"border-bottom: 1px solid {MAUVE_BARK}; "
                             f"color: {MAUVE_BARK};"
                         ):
+                            ui.label("Enabled").classes("text-xs font-semibold")
                             ui.label("Type").classes("text-xs font-semibold")
                             ui.label("Settings").classes("text-xs font-semibold")
                             ui.label("Source").classes("text-xs font-semibold")
@@ -1411,7 +1466,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         checks_scroll = ui.column().classes(
                             "w-full flex-1 min-h-0 gap-0 overflow-y-auto "
                             "overflow-x-hidden"
-                        ).style("min-width: max(100%, 1080px);")
+                        ).style("min-width: max(100%, 1200px);")
                         with checks_scroll:
                             for variable in variables:
                                 fields = resolved_config.get(variable, {}).get(
@@ -1487,7 +1542,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 ).classes(
                                     "w-full compact-check-group relative"
                                 ).style(
-                                    "min-width: max(100%, 1080px); "
+                                    "min-width: max(100%, 1200px); "
                                     f"background: color-mix(in srgb, {SILVER} "
                                     "18%, white); "
                                     "border: 0; border-radius: 0;"
@@ -1513,6 +1568,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     return True
                 config = provider.load_l2_config(site)
                 config = update_range_overrides(config, range_changes)
+                config = update_range_enabled(config, range_drafts)
                 config = update_exclude_dates(config, exclusion_drafts)
                 revision = provider.save_l2_config(site, config, draft=True)
             except (OSError, TypeError, ValueError) as exc:

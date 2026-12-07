@@ -78,18 +78,24 @@ class FakeProvider:
         range_check = self.config.get("Fco2", {}).get(
             "range_check", {"lower": -2.0, "upper": 30.0}
         )
-        self._applied_ranges = {
-            "Fco2": {
+        self._applied_ranges = {}
+        if self.config.get("Fco2", {}).get("range_check_enabled", True):
+            self._applied_ranges["Fco2"] = {
                 **range_check,
                 "source": "site"
                 if "range_check" in self.config.get("Fco2", {})
                 else "default",
             }
-        }
         self._applied_exclusions = {
-            variable: [dict(window) for window in spec["exclude_dates"]]
+            variable: [
+                {key: value for key, value in window.items() if key != "enabled"}
+                for window in spec["exclude_dates"]
+                if window.get("enabled", True)
+            ]
             for variable, spec in self.config.items()
-            if spec.get("exclude_dates")
+            if any(
+                window.get("enabled", True) for window in spec.get("exclude_dates", [])
+            )
         }
         return job_id
 

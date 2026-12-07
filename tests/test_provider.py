@@ -73,6 +73,26 @@ class TestFakeProvider(unittest.TestCase):
         self.assertIn("Fco2_QCFlag", ds.data_vars)
         self.assertEqual(ds.sizes["time"], 10)
 
+    def test_disabled_checks_are_not_recorded_as_applied(self) -> None:
+        self.provider.save_l2_config(
+            "TestSite",
+            {
+                "Fco2": {
+                    "range_check_enabled": False,
+                    "exclude_dates": [
+                        {"start": "2025-01-01", "enabled": False},
+                        {"start": "2025-01-02", "enabled": True},
+                    ],
+                }
+            },
+        )
+        self.provider.submit_run("TestSite")
+        self.assertEqual(self.provider.applied_range_checks("TestSite"), {})
+        self.assertEqual(
+            self.provider.applied_exclude_dates("TestSite"),
+            {"Fco2": [{"start": "2025-01-02"}]},
+        )
+
     def test_export_nc(self) -> None:
         data = self.provider.export_nc("TestSite", "L2", 2025)
         self.assertTrue(data.startswith(b"CDF"))
@@ -376,6 +396,159 @@ class TestYamlCommentPreservation(unittest.TestCase):
             provider = LocalProvider(data_root=tmp)
             self.assertIsNone(provider.applied_range_checks("TestSite"))
             self.assertIsNone(provider.applied_exclude_dates("TestSite"))
+
+
+class TestEnabledChecks(unittest.TestCase):
+    def test_build_uses_enabled_checks_and_records_only_applied_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(
+                data_root=root,
+                config_root=root / "configs",
+                metadata_root=root / "meta",
+            )
+            times = pd.date_range("2025-01-01", periods=4, freq="30min")
+            l1 = xr.Dataset(
+                {"Fco2": ("time", [100.0, 1.0, 1.0, 1.0])},
+                coords={"time": times},
+                attrs={"time_step": 30},
+            )
+            config = {
+                "Fco2": {
+                    "range_check_enabled": False,
+                    "exclude_dates": [
+                        {
+                            "start": "2025-01-01 00:30",
+                            "end": "2025-01-01 00:30",
+                            "comment": "disabled window",
+                            "enabled": False,
+                        },
+                        {
+                            "start": "2025-01-01 01:00",
+                            "end": "2025-01-01 01:00",
+                            "comment": "enabled window",
+                        },
+                    ],
+                }
+            }
+            provider.save_l2_config("TestSite", config)
+            with mock.patch.object(provider, "ensure_l1", return_value=l1):
+                resolved = provider.resolved_l2_config("TestSite")
+                self.assertEqual(
+                    resolved["Fco2"]["fields"]["range_check"]["source"], "default"
+                )
+                l2 = provider._build_l2("TestSite")
+                self.assertEqual(l2["Fco2_QCFlag"].values.tolist(), [0, 0, 6, 0])
+                self.assertEqual(l2["Fco2"].values[0], 100.0)
+                self.assertEqual(provider.applied_range_checks("TestSite"), {})
+                applied = provider.applied_exclude_dates("TestSite")
+                self.assertIsNotNone(applied)
+                assert applied is not None
+                self.assertEqual(len(applied["Fco2"]), 1)
+                self.assertEqual(applied["Fco2"][0]["comment"], "enabled window")
+                self.assertEqual(provider.load_l2_config("TestSite"), config)
+
+                config["Fco2"]["range_check_enabled"] = True
+                config["Fco2"]["exclude_dates"][0]["enabled"] = True
+                config["Fco2"]["exclude_dates"][1]["enabled"] = False
+                provider.save_l2_config("TestSite", config)
+                l2 = provider._build_l2("TestSite")
+                self.assertEqual(l2["Fco2_QCFlag"].values.tolist(), [2, 6, 0, 0])
+                applied_ranges = provider.applied_range_checks("TestSite")
+                self.assertIsNotNone(applied_ranges)
+                assert applied_ranges is not None
+                self.assertEqual(applied_ranges["Fco2"]["source"], "default")
+
+    def test_site_override_and_operational_config_are_respected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(
+                data_root=root,
+                config_root=root / "configs",
+                metadata_root=root / "meta",
+            )
+            l1 = xr.Dataset(
+                {"Fco2": ("time", [10.0])},
+                coords={"time": pd.date_range("2025-01-01", periods=1)},
+                attrs={"time_step": 30},
+            )
+            operational = {
+                "Fco2": {
+                    "range_check": {"lower": 0.0, "upper": 5.0},
+                    "range_check_enabled": False,
+                }
+            }
+            working = {
+                "Fco2": {
+                    "range_check": {"lower": 0.0, "upper": 5.0},
+                }
+            }
+            provider.save_l2_config("TestSite", operational, draft=False)
+            provider.save_l2_config("TestSite", working)
+            with mock.patch.object(provider, "ensure_l1", return_value=l1):
+                self.assertEqual(
+                    provider._build_l2("TestSite")["Fco2_QCFlag"].values.tolist(), [2]
+                )
+                self.assertEqual(
+                    provider._build_l2(
+                        "TestSite", config_dir=provider._l2_config_dir()
+                    )["Fco2_QCFlag"].values.tolist(),
+                    [0],
+                )
+
+    def test_saving_switches_preserves_nested_yaml_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(
+                data_root=root,
+                config_root=root / "configs",
+                metadata_root=root / "meta",
+            )
+            path = provider._operational_l2_path("TestSite")
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    range_check:\n"
+                "      lower: -2  # lower comment\n"
+                "      upper: 30\n"
+                "    exclude_dates:\n"
+                "      - start: '2025-01-01' # window comment\n"
+                "        end: '2025-01-02'\n"
+                "    dependency_check: [Ta_2m] # dependency comment\n",
+                encoding="utf-8",
+            )
+            config = provider.load_l2_config("TestSite")
+            config["Fco2"]["range_check_enabled"] = False
+            config["Fco2"]["exclude_dates"][0]["enabled"] = False
+            provider.save_l2_config("TestSite", config)
+            saved = provider._working_l2_path("TestSite").read_text(encoding="utf-8")
+            self.assertIn("# lower comment", saved)
+            self.assertIn("# window comment", saved)
+            self.assertIn("# dependency comment", saved)
+            self.assertEqual(provider.load_l2_config("TestSite"), config)
+
+    def test_invalid_switches_are_rejected(self) -> None:
+        for config in (
+            {"Fco2": {"range_check_enabled": "false"}},
+            {"Fco2": {"exclude_dates": [{"enabled": "false"}]}},
+        ):
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                provider = LocalProvider(
+                    data_root=root,
+                    config_root=root / "configs",
+                    metadata_root=root / "meta",
+                )
+                provider.save_l2_config("TestSite", config)
+                l1 = xr.Dataset(
+                    {"Fco2": ("time", [1.0])},
+                    coords={"time": pd.date_range("2025-01-01", periods=1)},
+                )
+                with mock.patch.object(provider, "ensure_l1", return_value=l1):
+                    with self.assertRaisesRegex(ValueError, "must be a boolean"):
+                        provider.resolved_l2_config("TestSite")
 
 
 class TestLocalProviderRoots(unittest.TestCase):

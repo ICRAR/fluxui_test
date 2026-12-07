@@ -176,12 +176,22 @@ The current viewer provides:
 - an optional rejected-value overlay from L1
 - a QC-flag summary for the selected date range
 - effective L2 checks with read-only fluxcore range defaults, editable
-  site-specific range overrides, and editable date-exclusion windows
+  site-specific range overrides, and editable date-exclusion windows; each
+  range check and exclusion window can be enabled or disabled independently
 - draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 
 Other QC editing features, Revert, graph-assisted editing and export remain
 future implementation chunks.
+
+Checks without an enabled setting are enabled by default. Disabling a check
+retains its bounds and comments for later use; it takes effect when the L2
+dataset is rebuilt. Other enabled checks can still flag the same records.
+The working YAML stores a disabled range as `range_check_enabled: false` on
+the variable and a disabled date window as `enabled: false` on that window.
+These are fluxui extensions, not fields accepted by fluxcore's standalone YAML
+loader; use the fluxui provider to process configurations containing them.
+`prepare_l2.py` still uses the operational configuration, not the UI draft.
 
 ## Tests
 
