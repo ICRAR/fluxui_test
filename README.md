@@ -176,12 +176,13 @@ The current viewer provides:
 - an optional rejected-value overlay from L1
 - a QC-flag summary for the selected date range
 - effective L2 checks with read-only fluxcore range defaults, editable
-  site-specific range overrides, and editable date-exclusion windows
+  site-specific range overrides, editable date-exclusion windows, and draggable
+  green range-check bounds on the graph
 - draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 
-Other QC editing features, Revert, graph-assisted editing and export remain
-future implementation chunks.
+Other QC editing features, Revert and export remain future implementation
+chunks.
 
 ## Tests
 

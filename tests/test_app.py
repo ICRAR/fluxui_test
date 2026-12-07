@@ -8,8 +8,10 @@ import xarray as xr
 from nicegui import ui
 
 from fluxui.app import (
+    RANGE_GREEN,
     ChartOptions,
     build_chart_options,
+    effective_range_bounds,
     splitter_toggle_state,
     summary_rows,
     variable_metadata,
@@ -150,6 +152,101 @@ class TestChartAxisLimits(unittest.TestCase):
             ],
         )
         self.assert_axis_limits(options, -1055.0, 155.0)
+
+
+class TestRangeCheckGraph(unittest.TestCase):
+    def setUp(self) -> None:
+        time = pd.date_range("2025-01-01", periods=2, freq="30min")
+        self.l2 = xr.Dataset(
+            {
+                "Fco2": ("time", [1.0, 2.0]),
+                "Fco2_QCFlag": ("time", [0, 0]),
+            },
+            coords={"time": time},
+        )
+
+    def test_chart_has_draggable_lower_and_upper_green_lines(self) -> None:
+        options = build_chart_options(
+            self.l2,
+            None,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            range_bounds={"lower": -5.0, "upper": 10.0},
+        )
+
+        graphic = options.get("graphic")
+        self.assertIsNotNone(graphic)
+        assert graphic is not None
+        elements = graphic[0]["elements"]
+        self.assertEqual(
+            [element["id"] for element in elements],
+            ["range-lower", "range-upper"],
+        )
+        self.assertTrue(
+            all(element["draggable"] == "vertical" for element in elements)
+        )
+        self.assertTrue(
+            all(
+                element["children"][1]["style"]["stroke"] == RANGE_GREEN
+                for element in elements
+            )
+        )
+        self.assert_axis_limits_include(options, -5.0, 10.0)
+
+    def assert_axis_limits_include(
+        self, options: ChartOptions, lower: float, upper: float
+    ) -> None:
+        axis_min = options["yAxis"].get("min")
+        axis_max = options["yAxis"].get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertLessEqual(axis_min, lower)
+        self.assertGreaterEqual(axis_max, upper)
+
+    def test_drafts_take_precedence_over_resolved_range(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -10.0, "upper": 10.0},
+                        "default_value": {"lower": -5.0, "upper": 5.0},
+                    }
+                }
+            }
+        }
+        self.assertEqual(
+            effective_range_bounds(
+                "Fco2",
+                resolved,
+                {},
+                {"Fco2": {"use_default": False, "lower": -3, "upper": 7}},
+            ),
+            {"lower": -3.0, "upper": 7.0},
+        )
+        self.assertEqual(
+            effective_range_bounds(
+                "Fco2",
+                resolved,
+                {},
+                {"Fco2": {"use_default": True, "lower": -3, "upper": 7}},
+            ),
+            {"lower": -5.0, "upper": 5.0},
+        )
+
+    def test_invalid_or_incomplete_draft_is_not_plotted(self) -> None:
+        for draft in (
+            {"use_default": False, "lower": None, "upper": 5},
+            {"use_default": False, "lower": 5, "upper": 5},
+        ):
+            with self.subTest(draft=draft):
+                self.assertIsNone(
+                    effective_range_bounds("Fco2", {}, {}, {"Fco2": draft})
+                )
 
 
 class TestViewerDateRange(unittest.TestCase):
