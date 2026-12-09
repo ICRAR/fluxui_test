@@ -16,6 +16,7 @@ from fluxui.app import (
     effective_range_bounds,
     graph_range_bounds,
     range_drag_javascript,
+    range_line_position_javascript,
     splitter_toggle_state,
     summary_rows,
     variable_metadata,
@@ -346,6 +347,19 @@ class TestRangeCheckGraph(unittest.TestCase):
         )
         self.assertIn("getComponent('grid')", script)
         self.assertIn("shape: {width: grid.width}", script)
+
+    def test_bound_position_update_does_not_reset_data_zoom(self) -> None:
+        script = range_line_position_javascript(
+            42,
+            "upper",
+            10.0,
+            {"lower": -5.0, "upper": 10.0},
+            (-1.0, 2.0),
+            True,
+        )
+
+        self.assertIn("yAxis:", script)
+        self.assertNotIn("dataZoom", script)
 
     def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
         resolved = {

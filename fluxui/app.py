@@ -726,6 +726,8 @@ def range_line_position_javascript(
     bound_name: str,
     value: float,
     bounds: dict[str, float],
+    data_bounds: tuple[float, float] | None = None,
+    visible: bool = True,
 ) -> str:
     """Place one range line without rebuilding the chart series."""
     if bound_name not in {"lower", "upper"}:
@@ -739,12 +741,19 @@ def range_line_position_javascript(
       window.__fluxuiRangeBounds['{bound_name}'] = value;
       window.__fluxuiRangeBounds.lower = {float(bounds["lower"])};
       window.__fluxuiRangeBounds.upper = {float(bounds["upper"])};
-      const dataBounds = window.__fluxuiRangeDataBounds;
+      const dataBounds = {(
+          f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+          if data_bounds is not None
+          else "window.__fluxuiRangeDataBounds"
+      )};
       const values = [
-        window.__fluxuiRangeBounds.lower,
-        window.__fluxuiRangeBounds.upper,
-        ...(dataBounds || [])
+        ...(dataBounds || []),
+        ...({str(visible).lower()} ? [
+          window.__fluxuiRangeBounds.lower,
+          window.__fluxuiRangeBounds.upper
+        ] : [])
       ];
+      if (values.length === 0) return;
       const dataMin = Math.min(...values);
       const dataMax = Math.max(...values);
       let padding = (dataMax - dataMin) * 0.05;
@@ -1667,7 +1676,45 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "edited_bound": bound,
                         }
                         update_group_caption()
-                        refresh()
+                        chart = chart_ref.get(variable_name)
+                        start = start_date.value
+                        end = end_date.value
+                        if chart is None or not start or not end:
+                            refresh()
+                            return
+                        bounds = drag_edit_bounds(
+                            variable_name,
+                            graph_range_bounds(
+                                variable_name,
+                                applied_ranges,
+                                range_drafts,
+                                resolved_config,
+                                overrides,
+                            ),
+                            resolved_config,
+                            overrides,
+                            range_drafts,
+                        )
+                        if bounds is None:
+                            refresh()
+                            return
+                        ui.run_javascript(
+                            range_line_position_javascript(
+                                chart.id,
+                                bound,
+                                float(bounds[bound]),
+                                bounds,
+                                chart_data_bounds(
+                                    l2,
+                                    l1,
+                                    [variable_name],
+                                    start,
+                                    end,
+                                    bool(show_flagged.value),
+                                ),
+                                range_visibility.get(variable_name, True),
+                            )
+                        )
 
                     def persist_draft(
                         variable_name: str = variable,
@@ -2313,6 +2360,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 name,
                                 graph_bounds[name],
                                 graph_bounds,
+                                data_bounds,
+                                range_visibility.get(variable, True),
                             )
                         )
                         return
@@ -2328,6 +2377,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             name,
                             new_value,
                             {"lower": lower, "upper": upper},
+                            data_bounds,
+                            range_visibility.get(variable, True),
                         )
                     )
 
