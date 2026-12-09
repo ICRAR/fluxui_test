@@ -301,6 +301,9 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertIn("lastUpdate < 100", script)
         self.assertIn("setTimeout", script)
         self.assertIn("state.direction", script)
+        self.assertIn("attempts > 40", script)
+        self.assertIn("getHtmlElement(id)", script)
+        self.assertIn("installToken", script)
 
     def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
         resolved = {

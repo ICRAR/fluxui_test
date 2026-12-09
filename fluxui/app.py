@@ -475,9 +475,22 @@ def range_drag_javascript(
       const id = {chart_id};
       const lower = {float(bounds["lower"])};
       const upper = {float(bounds["upper"])};
+      window.__fluxuiRangeInstallToken =
+        (window.__fluxuiRangeInstallToken || 0) + 1;
+      const installToken = window.__fluxuiRangeInstallToken;
+      let attempts = 0;
+      window.__fluxuiRangeCancelExpansion?.();
+      window.__fluxuiRangeObserver?.disconnect();
       const install = () => {{
+        if (window.__fluxuiRangeInstallToken !== installToken) return;
+        if (++attempts > 40) return;
         const comp = getElement(id);
-        if (!comp || !comp.chart) {{ setTimeout(install, 50); return; }}
+        const html = getHtmlElement(id);
+        if (!html || !comp?.chart) {{
+          if (html) setTimeout(install, 50);
+          return;
+        }}
+        if (window.__fluxuiRangeInstallToken !== installToken) return;
         const chart = comp.chart;
         window.__fluxuiRangeChart = chart;
         window.__fluxuiRangeChartId = id;
