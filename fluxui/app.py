@@ -436,26 +436,31 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                     },
                 ],
                 ":ondragstart": (
-                    "function () { window.__fluxuiRangeDragging = true; "
+                    "function () { const chartId = this.__fluxuiRangeChartId; "
+                    "if (chartId !== window.__fluxuiRangeChartId) return; "
+                    "window.__fluxuiRangeDragging = true; "
                     "window.__fluxuiRangeCancelExpansion?.(); }"
                 ),
                 ":ondrag": (
-                    "function (event) { const chart = window.__fluxuiRangeChart; "
-                    "if (chart) { window.__fluxuiRangeDragValue = Math.round("
+                    "function (event) { const chartId = this.__fluxuiRangeChartId; "
+                    "const chart = window.__fluxuiRangeChart; "
+                    "if (chartId === window.__fluxuiRangeChartId && chart) { "
+                    "window.__fluxuiRangeDragValue = Math.round("
                     "chart.convertFromPixel({yAxisIndex: 0}, this.y) "
                     "* 100) / 100; window.__fluxuiRangeExpand?.("
                     f"chart, '{bound_name}', this, "
                     "window.__fluxuiRangeDragValue, event.offsetY); } }"
                 ),
                 ":ondragend": (
-                    "function () { const chart = window.__fluxuiRangeChart; "
-                    "if (!chart) return; const value = Math.round("
+                    "function () { const id = this.__fluxuiRangeChartId; "
+                    "const chart = window.__fluxuiRangeChart; "
+                    "if (id !== window.__fluxuiRangeChartId || !chart) return; "
+                    "const value = Math.round("
                     "Number(chart.convertFromPixel({yAxisIndex: 0}, this.y)) "
                     "* 100) / 100; window.__fluxuiRangeDragValue = value; "
                     f"window.__fluxuiRangeBounds['{bound_name}'] = value; "
                     "window.__fluxuiRangeDragging = false; "
                     "window.__fluxuiRangeCancelExpansion?.(); "
-                    "const id = window.__fluxuiRangeChartId; "
                     f"if (id != null) getElement(id).$emit('range_drag', "
                     f"{{name: '{bound_name}', value: value, variable: "
                     f"{json.dumps(variable)}, chart_id: id}}); }}"
@@ -626,6 +631,7 @@ def range_drag_javascript(
             }}
             const group = groups[name];
             if (group) {{
+              group.__fluxuiRangeChartId = id;
               window.__fluxuiRangeVisible ? group.show() : group.hide();
             }}
           }}
