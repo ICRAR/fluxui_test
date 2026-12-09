@@ -98,9 +98,22 @@ class TestChartAxisLimits(unittest.TestCase):
     def test_axis_formatter_preserves_fractional_ticks(self) -> None:
         options = self.chart(False, self.l1)
         formatter = options["yAxis"]["axisLabel"][":formatter"]
+        inputs = [1.1, 1.2, 2.0, 0.30000000000000004, -0.126]
+        script = (
+            f"const format = ({formatter}); "
+            f"console.log(JSON.stringify({json.dumps(inputs)}.map(format)));"
+        )
+        result = subprocess.run(
+            ["node", "-e", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
 
-        self.assertIn("toFixed(2)", formatter)
-        self.assertNotIn("Math.round", formatter)
+        self.assertEqual(
+            json.loads(result.stdout),
+            ["1.1", "1.2", "2", "0.3", "-0.13"],
+        )
 
     def test_no_finite_values_have_no_axis_limits(self) -> None:
         self.l2["Fco2"][:] = np.nan
