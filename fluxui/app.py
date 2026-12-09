@@ -456,7 +456,7 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                     "const id = window.__fluxuiRangeChartId; "
                     f"if (id != null) getElement(id).$emit('range_drag', "
                     f"{{name: '{bound_name}', value: value, variable: "
-                    f"{json.dumps(variable)}}}); }}"
+                    f"{json.dumps(variable)}, chart_id: id}}); }}"
                 ),
             }
         )
@@ -2123,9 +2123,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     name = payload.get("name")
                     value = payload.get("value")
                     dragged_variable = payload.get("variable")
+                    chart_id = payload.get("chart_id")
                     if (
                         dragged_variable != variable
                         or name not in {"lower", "upper"}
+                        or chart_id != chart.id
+                        or chart_ref.get(variable) is not chart
                     ):
                         return
                     try:
@@ -2186,7 +2189,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 chart.on(
                     "range_drag",
                     handle_range_drag,
-                    args=["name", "value", "variable"],
+                    args=["name", "value", "variable", "chart_id"],
                 )
 
             if range_bounds is not None:

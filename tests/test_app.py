@@ -196,6 +196,7 @@ class TestRangeCheckGraph(unittest.TestCase):
                 "this.y" in element[":ondrag"]
                 and "this.y" in element[":ondragend"]
                 and "__fluxuiRangeExpand" in element[":ondrag"]
+                and "chart_id: id" in element[":ondragend"]
                 for element in elements
             )
         )
