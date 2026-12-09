@@ -123,8 +123,8 @@ def update_range_overrides(
                     updated.pop(variable)
             continue
 
-        lower = round(float(bounds["lower"]), 2)
-        upper = round(float(bounds["upper"]), 2)
+        lower = float(bounds["lower"])
+        upper = float(bounds["upper"])
         if not np.isfinite(lower) or not np.isfinite(upper) or lower >= upper:
             raise ValueError(
                 f"{variable}: range bounds must be finite and lower must be "
@@ -310,8 +310,8 @@ def range_draft_changes(
         if lower is None or upper is None:
             raise ValueError(f"Enter both range bounds for {variable}")
         changes[variable] = {
-            "lower": round(float(lower), 2),
-            "upper": round(float(upper), 2),
+            "lower": float(lower),
+            "upper": float(upper),
         }
     return changes
 
@@ -369,12 +369,7 @@ def effective_range_bounds(
         draft_upper = draft.get("upper")
         if draft_lower is None or draft_upper is None:
             return None
-        return _float_bounds(
-            {
-                "lower": round(float(draft_lower), 2),
-                "upper": round(float(draft_upper), 2),
-            }
-        )
+        return _float_bounds({"lower": draft_lower, "upper": draft_upper})
     current = range_info["value"] if range_info else None
     if current is not None:
         return _float_bounds(current)
@@ -398,6 +393,19 @@ def graph_range_bounds(
     if applied_ranges is not None:
         return _float_bounds(applied_ranges.get(variable))
     return effective_range_bounds(variable, resolved_config, overrides, range_drafts)
+
+
+def drag_edit_bounds(
+    variable: str,
+    graph_bounds: dict[str, float] | None,
+    resolved_config: dict[str, dict[str, Any]],
+    overrides: dict[str, Any],
+    range_drafts: dict[str, dict[str, Any]],
+) -> dict[str, float] | None:
+    """Return configured edit bounds, falling back to the visible graph bounds."""
+    return effective_range_bounds(
+        variable, resolved_config, overrides, range_drafts
+    ) or graph_bounds
 
 
 def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
@@ -1625,20 +1633,48 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     state["lower"] = lower_input
                     state["upper"] = upper_input
 
+                    def persist_bound_change(
+                        bound: str,
+                        variable_name: str = variable,
+                        row_state: dict[str, Any] = state,
+                    ) -> None:
+                        other = "upper" if bound == "lower" else "lower"
+                        edited_value = row_state[bound].value
+                        other_value = row_state[other].value
+                        if edited_value is not None:
+                            edited_value = round(float(edited_value), 2)
+                            if row_state[bound].value != edited_value:
+                                row_state[bound].set_value(edited_value)
+                        if other_value is not None:
+                            other_value = float(other_value)
+                        values = {bound: edited_value, other: other_value}
+                        lower = values["lower"]
+                        upper = values["upper"]
+                        if (
+                            lower is not None
+                            and upper is not None
+                            and lower >= upper
+                        ):
+                            ui.notify(
+                                "Range lower bound must be less than the upper bound",
+                                type="warning",
+                            )
+                            return
+                        range_drafts[variable_name] = {
+                            "use_default": row_state["use_default"],
+                            "lower": lower,
+                            "upper": upper,
+                            "edited_bound": bound,
+                        }
+                        update_group_caption()
+                        refresh()
+
                     def persist_draft(
                         variable_name: str = variable,
                         row_state: dict[str, Any] = state,
                     ) -> None:
                         lower = row_state["lower"].value
                         upper = row_state["upper"].value
-                        if lower is not None:
-                            lower = round(float(lower), 2)
-                            if row_state["lower"].value != lower:
-                                row_state["lower"].set_value(lower)
-                        if upper is not None:
-                            upper = round(float(upper), 2)
-                            if row_state["upper"].value != upper:
-                                row_state["upper"].set_value(upper)
                         range_drafts[variable_name] = {
                             "use_default": row_state["use_default"],
                             "lower": lower,
@@ -1649,12 +1685,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
                     def persist_input_change(
                         _event: Any,
-                        save_draft: Any = persist_draft,
+                        bound: str,
                     ) -> None:
-                        save_draft()
+                        persist_bound_change(bound)
 
-                    lower_input.on_value_change(persist_input_change)
-                    upper_input.on_value_change(persist_input_change)
+                    lower_input.on_value_change(
+                        lambda event: persist_input_change(event, "lower")
+                    )
+                    upper_input.on_value_change(
+                        lambda event: persist_input_change(event, "upper")
+                    )
 
                     with ui.row().classes("items-center no-wrap gap-1"):
                         lines_visible = range_visibility.get(variable, True)
@@ -2243,8 +2283,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         resolved_config,
                         overrides,
                     )
-                    edit_bounds = effective_range_bounds(
-                        variable, resolved_config, overrides, range_drafts
+                    edit_bounds = drag_edit_bounds(
+                        variable,
+                        graph_bounds,
+                        resolved_config,
+                        overrides,
+                        range_drafts,
                     )
                     if graph_bounds is None or edit_bounds is None:
                         return

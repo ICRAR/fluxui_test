@@ -12,6 +12,7 @@ from fluxui.app import (
     ChartOptions,
     build_chart_options,
     chart_data_bounds,
+    drag_edit_bounds,
     effective_range_bounds,
     graph_range_bounds,
     range_drag_javascript,
@@ -276,7 +277,7 @@ class TestRangeCheckGraph(unittest.TestCase):
                     }
                 },
             ),
-            {"lower": -3.0, "upper": 7.01},
+            {"lower": -3.004, "upper": 7.006},
         )
         self.assertEqual(
             effective_range_bounds(
@@ -302,6 +303,24 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertEqual(
             effective_range_bounds("Fco2", resolved, {}, {}),
             {"lower": 1.001, "upper": 1.004},
+        )
+
+    def test_draft_preserves_untouched_sub_cent_bound(self) -> None:
+        self.assertEqual(
+            effective_range_bounds(
+                "Fco2",
+                {},
+                {},
+                {
+                    "Fco2": {
+                        "use_default": False,
+                        "lower": 1.001,
+                        "upper": 1.01,
+                        "edited_bound": "upper",
+                    }
+                },
+            ),
+            {"lower": 1.001, "upper": 1.01},
         )
 
     def test_live_axis_expansion_anchors_dragged_line_to_pointer(self) -> None:
@@ -384,6 +403,18 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertEqual(
             effective_range_bounds("Fco2", saved, overrides, {}),
             {"lower": -40.0, "upper": 40.0},
+        )
+
+    def test_drag_uses_applied_bounds_when_configured_range_was_removed(self) -> None:
+        self.assertEqual(
+            drag_edit_bounds(
+                "Fco2",
+                {"lower": -25.0, "upper": 100.0},
+                {},
+                {},
+                {},
+            ),
+            {"lower": -25.0, "upper": 100.0},
         )
 
     def test_hidden_range_bounds_exclude_axis_values(self) -> None:
