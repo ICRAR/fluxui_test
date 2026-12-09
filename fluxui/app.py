@@ -502,7 +502,7 @@ def range_drag_javascript(
         const comp = getElement(id);
         const html = getHtmlElement(id);
         if (!html || !comp?.chart) {{
-          if (html) setTimeout(install, 50);
+          setTimeout(install, 50);
           return;
         }}
         if (window.__fluxuiRangeInstallToken !== installToken) return;

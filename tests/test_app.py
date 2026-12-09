@@ -339,6 +339,11 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertIn("attempts > 40", script)
         self.assertIn("getHtmlElement(id)", script)
         self.assertIn("installToken", script)
+        self.assertIn(
+            "if (!html || !comp?.chart) {\n"
+            "          setTimeout(install, 50);",
+            script,
+        )
         self.assertIn("getComponent('grid')", script)
         self.assertIn("shape: {width: grid.width}", script)
 
