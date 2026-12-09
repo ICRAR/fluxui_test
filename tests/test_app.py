@@ -15,6 +15,7 @@ from fluxui.app import (
     build_chart_options,
     chart_data_bounds,
     drag_edit_bounds,
+    dragged_range_draft,
     effective_range_bounds,
     graph_range_bounds,
     range_drag_javascript,
@@ -480,6 +481,17 @@ class TestRangeCheckGraph(unittest.TestCase):
             effective_range_bounds("Fco2", saved, overrides, {}),
             {"lower": -40.0, "upper": 40.0},
         )
+        edit_bounds = drag_edit_bounds(
+            "Fco2",
+            {"lower": -25.0, "upper": 100.0},
+            saved,
+            overrides,
+            {},
+        )
+        self.assertIsNotNone(edit_bounds)
+        assert edit_bounds is not None
+        draft = dragged_range_draft("upper", 30.0, edit_bounds)
+        self.assertEqual(draft, {"lower": -40.0, "upper": 30.0})
 
     def test_drag_uses_applied_bounds_when_configured_range_was_removed(self) -> None:
         self.assertEqual(

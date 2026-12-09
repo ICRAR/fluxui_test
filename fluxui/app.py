@@ -408,6 +408,23 @@ def drag_edit_bounds(
     ) or graph_bounds
 
 
+def dragged_range_draft(
+    bound: str,
+    value: float,
+    edit_bounds: dict[str, float],
+) -> dict[str, float]:
+    """Build a draft from a drag while preserving the untouched edit bound."""
+    if bound not in {"lower", "upper"}:
+        raise ValueError(f"Unsupported range bound: {bound}")
+    draft = dict(edit_bounds)
+    draft[bound] = round(float(value), 2)
+    lower = draft["lower"]
+    upper = draft["upper"]
+    if not np.isfinite(lower) or not np.isfinite(upper) or lower >= upper:
+        raise ValueError("Range lower bound must be less than the upper bound")
+    return draft
+
+
 def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
     """Build draggable green lower/upper bound lines for the chart."""
     elements: list[dict[str, Any]] = []
@@ -2339,17 +2356,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     )
                     if graph_bounds is None or edit_bounds is None:
                         return
-                    lower = edit_bounds["lower"]
-                    upper = edit_bounds["upper"]
-                    if name == "lower":
-                        lower = new_value
-                    else:
-                        upper = new_value
-                    if (
-                        not np.isfinite(lower)
-                        or not np.isfinite(upper)
-                        or lower >= upper
-                    ):
+                    try:
+                        draft_bounds = dragged_range_draft(
+                            name, new_value, edit_bounds
+                        )
+                    except ValueError:
                         ui.notify(
                             "Range lower bound must be less than the upper bound",
                             type="warning",
@@ -2367,8 +2378,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         return
                     range_drafts[variable] = {
                         "use_default": False,
-                        "lower": lower,
-                        "upper": upper,
+                        **draft_bounds,
                     }
                     render_checks([variable])
                     ui.run_javascript(
@@ -2376,7 +2386,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             chart.id,
                             name,
                             new_value,
-                            {"lower": lower, "upper": upper},
+                            draft_bounds,
                             data_bounds,
                             range_visibility.get(variable, True),
                         )
