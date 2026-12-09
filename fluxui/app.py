@@ -886,7 +886,12 @@ def build_chart_options(
         "nameGap": 42,
         "axisLine": {"show": True},
         "axisLabel": {
-            ":formatter": "value => Math.round(Number(value)).toString()",
+            ":formatter": (
+                "value => { const number = Number(value); "
+                "if (!Number.isFinite(number)) return ''; "
+                "return number === 0 ? '0' : "
+                "Number(number.toFixed(2)).toString(); }"
+            ),
         },
     }
     if finite_min and finite_max:

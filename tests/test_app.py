@@ -90,6 +90,13 @@ class TestChartAxisLimits(unittest.TestCase):
         chart = ui.echart(dict(options))
         self.assertEqual(chart.options, options)
 
+    def test_axis_formatter_preserves_fractional_ticks(self) -> None:
+        options = self.chart(False, self.l1)
+        formatter = options["yAxis"]["axisLabel"][":formatter"]
+
+        self.assertIn("toFixed(2)", formatter)
+        self.assertNotIn("Math.round", formatter)
+
     def test_no_finite_values_have_no_axis_limits(self) -> None:
         self.l2["Fco2"][:] = np.nan
         options = self.chart(False, None)
