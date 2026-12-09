@@ -575,7 +575,7 @@ class LocalProvider:
                 f"{level} data not found for {site}: {path}. Run a build first."
             )
         with xr.open_dataset(path, cache=False) as dataset:
-            loaded = dataset.load().copy(deep=True)
+            loaded = dataset.load()
         if start is not None or end is not None:
             loaded = loaded.sel(time=slice(start, end))
         return loaded

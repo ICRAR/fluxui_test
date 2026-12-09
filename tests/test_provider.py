@@ -95,6 +95,7 @@ class TestAnnualExport(unittest.TestCase):
 
             provider = LocalProvider(data_root=root)
             stale = provider.open_dataset("TestSite", "L2")
+            self.assertIsInstance(stale["Fco2"].data, np.ndarray)
             replacement.to_netcdf(path.with_suffix(".tmp.nc"))
             path.with_suffix(".tmp.nc").replace(path)
             refreshed = provider.open_dataset("TestSite", "L2")
