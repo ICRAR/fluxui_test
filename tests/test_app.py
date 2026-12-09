@@ -1,5 +1,7 @@
 """Tests for the viewer's chart options and QC summary."""
 
+import json
+import subprocess
 import unittest
 
 import numpy as np
@@ -330,6 +332,61 @@ class TestRangeCheckGraph(unittest.TestCase):
             {"lower": -25.0, "upper": 50.0},
             (-10.0, 40.0),
         )
+
+        harness = f"""
+        global.window = global;
+        const updates = [];
+        const axis = {{min: -25, max: 50}};
+        const chart = {{
+          getOption: () => ({{yAxis: [axis], graphic: [{{elements: []}}]}}),
+          convertToPixel: (_finder, value) =>
+            100 - ((value - axis.min) / (axis.max - axis.min)) * 100,
+          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
+            getRect: () => ({{x: 0, width: 200}})
+          }}}})}}),
+          getZr: () => ({{storage: {{getDisplayList: () => []}}}}),
+          setOption: option => {{
+            if (option.yAxis) {{
+              axis.min = option.yAxis.min;
+              axis.max = option.yAxis.max;
+              updates.push(option.yAxis);
+            }}
+          }},
+          on: () => {{}},
+          isDisposed: () => false,
+          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
+            getRect: () => ({{x: 0, width: 200}})
+          }}}})}})
+        }};
+        const component = {{$el: {{}}, chart}};
+        global.getElement = () => component;
+        global.getHtmlElement = () => ({{}});
+        global.ResizeObserver = class {{ observe() {{}} disconnect() {{}} }};
+        global.requestAnimationFrame = callback => {{ callback(); return 1; }};
+        global.cancelAnimationFrame = () => {{}};
+        global.performance = {{now: () => 1000}};
+        {script}
+        window.__fluxuiRangeExpand(
+          chart, 'upper', {{y: -10}}, 55, -10
+        );
+        console.log(JSON.stringify({{
+          updates: updates,
+          bounds: window.__fluxuiRangeBounds
+        }}));
+        """
+        result = subprocess.run(
+            ["node", "-"],
+            input=harness,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        execution = json.loads(result.stdout)
+
+        self.assertTrue(execution["updates"])
+        self.assertGreater(execution["updates"][-1]["max"], 50)
+        self.assertEqual(execution["updates"][-1]["min"], -25)
+        self.assertGreater(execution["bounds"]["upper"], 50)
 
         self.assertIn("let anchorY = pointerY", script)
         self.assertIn("top: anchorY", script)
