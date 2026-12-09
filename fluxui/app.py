@@ -434,13 +434,16 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                     },
                 ],
                 ":ondragstart": (
-                    "function () { window.__fluxuiRangeDragging = true; }"
+                    "function () { window.__fluxuiRangeDragging = true; "
+                    "window.__fluxuiRangeCancelExpansion?.(); }"
                 ),
                 ":ondrag": (
-                    "function () { const chart = window.__fluxuiRangeChart; "
+                    "function (event) { const chart = window.__fluxuiRangeChart; "
                     "if (chart) { window.__fluxuiRangeDragValue = Math.round("
                     "chart.convertFromPixel({yAxisIndex: 0}, this.y) "
-                    "* 100) / 100; } }"
+                    "* 100) / 100; window.__fluxuiRangeExpand?.("
+                    f"chart, '{bound_name}', this, "
+                    "window.__fluxuiRangeDragValue, event.offsetY); } }"
                 ),
                 ":ondragend": (
                     "function () { const chart = window.__fluxuiRangeChart; "
@@ -449,6 +452,7 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                     "* 100) / 100; window.__fluxuiRangeDragValue = value; "
                     f"window.__fluxuiRangeBounds['{bound_name}'] = value; "
                     "window.__fluxuiRangeDragging = false; "
+                    "window.__fluxuiRangeCancelExpansion?.(); "
                     "const id = window.__fluxuiRangeChartId; "
                     f"if (id != null) getElement(id).$emit('range_drag', "
                     f"{{name: '{bound_name}', value: value, variable: "
@@ -486,6 +490,114 @@ def range_drag_javascript(
         window.__fluxuiRangeVisible = {str(visible).lower()};
         window.__fluxuiRangeDragging = false;
         window.__fluxuiRangeGroups = {{}};
+        window.__fluxuiRangeExpansion = {{
+          frame: null,
+          timer: null,
+          direction: null,
+          lastUpdate: 0
+        }};
+        window.__fluxuiRangeCancelExpansion = () => {{
+          const expansion = window.__fluxuiRangeExpansion;
+          if (expansion.frame !== null) cancelAnimationFrame(expansion.frame);
+          if (expansion.timer !== null) clearTimeout(expansion.timer);
+          expansion.frame = null;
+          expansion.timer = null;
+          expansion.direction = null;
+        }};
+        window.__fluxuiRangeExpand = (
+          activeChart, boundName, group, value, pointerY
+        ) => {{
+          if (activeChart !== chart) return;
+          const state = window.__fluxuiRangeExpansion;
+          state.boundName = boundName;
+          state.group = group;
+          state.value = value;
+          state.pointerY = pointerY;
+          if (state.frame !== null) return;
+          window.__fluxuiRangeExpansion.frame = requestAnimationFrame(() => {{
+            state.frame = null;
+            const now = performance.now();
+            if (now - state.lastUpdate < 100) return;
+            const axis = chart.getOption().yAxis[0];
+            let min = Number(axis.min);
+            let max = Number(axis.max);
+            if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+            const top = chart.convertToPixel({{yAxisIndex: 0}}, max);
+            const bottom = chart.convertToPixel({{yAxisIndex: 0}}, min);
+            const span = max - min;
+            let anchorY = pointerY;
+            if (pointerY < top) {{
+              state.direction = 'upper';
+              max += span * 0.01;
+              anchorY = top;
+            }} else if (pointerY > bottom) {{
+              state.direction = 'lower';
+              min -= span * 0.01;
+              anchorY = bottom;
+            }} else {{
+              state.direction = null;
+              if (state.timer !== null) {{
+                clearTimeout(state.timer);
+                state.timer = null;
+              }}
+              const pointerValue =
+                min + ((bottom - pointerY) / (bottom - top)) * (max - min);
+              window.__fluxuiRangeBounds[boundName] =
+                Math.round(pointerValue * 100) / 100;
+              chart.setOption({{
+                graphic: [{{
+                  elements: [{{
+                    id: `range-${{boundName}}`,
+                    top: pointerY
+                  }}]
+                }}]
+              }});
+              return;
+            }}
+            const height = bottom - top;
+            const newValue =
+              min + ((bottom - anchorY) / height) * (max - min);
+            window.__fluxuiRangeBounds[boundName] =
+              Math.round(newValue * 100) / 100;
+            window.__fluxuiRangeDragValue =
+              window.__fluxuiRangeBounds[boundName];
+            const yFor = rangeValue =>
+              bottom - ((rangeValue - min) / (max - min)) * height;
+            const draggedLine = `range-${{boundName}}`;
+            const otherLine =
+              boundName === 'lower' ? 'range-upper' : 'range-lower';
+            const otherValue =
+              boundName === 'lower'
+                ? window.__fluxuiRangeBounds.upper
+                : window.__fluxuiRangeBounds.lower;
+            chart.setOption({{
+              yAxis: {{min: min, max: max}},
+              graphic: [{{
+                elements: [
+                  {{id: draggedLine, top: anchorY}},
+                  {{id: otherLine, top: yFor(otherValue)}}
+                ]
+              }}]
+            }});
+            state.lastUpdate = now;
+            if (
+              state.timer === null
+              && window.__fluxuiRangeDragging
+              && state.direction !== null
+            ) {{
+              state.timer = setTimeout(() => {{
+                state.timer = null;
+                window.__fluxuiRangeExpand?.(
+                  chart,
+                  state.boundName,
+                  state.group,
+                  state.value,
+                  state.pointerY
+                );
+              }}, 100);
+            }}
+          }});
+        }};
         const syncVisibility = () => {{
           const zr = chart.getZr();
           if (!zr) return;

@@ -14,6 +14,7 @@ from fluxui.app import (
     chart_data_bounds,
     effective_range_bounds,
     graph_range_bounds,
+    range_drag_javascript,
     splitter_toggle_state,
     summary_rows,
     variable_metadata,
@@ -194,6 +195,7 @@ class TestRangeCheckGraph(unittest.TestCase):
             all(
                 "this.y" in element[":ondrag"]
                 and "this.y" in element[":ondragend"]
+                and "__fluxuiRangeExpand" in element[":ondrag"]
                 for element in elements
             )
         )
@@ -268,6 +270,20 @@ class TestRangeCheckGraph(unittest.TestCase):
             effective_range_bounds("Fco2", resolved, {}, {}),
             {"lower": 1.001, "upper": 1.004},
         )
+
+    def test_live_axis_expansion_anchors_dragged_line_to_pointer(self) -> None:
+        script = range_drag_javascript(
+            42,
+            {"lower": -25.0, "upper": 50.0},
+            (-10.0, 40.0),
+        )
+
+        self.assertIn("let anchorY = pointerY", script)
+        self.assertIn("top: anchorY", script)
+        self.assertIn("span * 0.01", script)
+        self.assertIn("lastUpdate < 100", script)
+        self.assertIn("setTimeout", script)
+        self.assertIn("state.direction", script)
 
     def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
         resolved = {
