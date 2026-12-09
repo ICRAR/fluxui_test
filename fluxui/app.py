@@ -409,7 +409,7 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                 "id": f"range-{bound_name}",
                 "type": "group",
                 "draggable": "vertical",
-                "left": 65,
+                "left": 0,
                 "top": "50%",
                 "bounding": "raw",
                 "cursor": "ns-resize",
@@ -417,14 +417,16 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                 "tooltip": {"show": True, "formatter": label},
                 "children": [
                     {
+                        "id": f"range-{bound_name}-hit",
                         "type": "rect",
-                        "shape": {"x": 0, "y": -6, "width": 10000, "height": 12},
+                        "shape": {"x": 0, "y": -6, "width": 1, "height": 12},
                         "style": {"fill": "rgba(94, 140, 97, 0.001)"},
                         "z2": 20,
                     },
                     {
+                        "id": f"range-{bound_name}-line",
                         "type": "line",
-                        "shape": {"x1": 0, "y1": 0, "x2": 10000, "y2": 0},
+                        "shape": {"x1": 0, "y1": 0, "x2": 1, "y2": 0},
                         "style": {
                             "stroke": RANGE_GREEN,
                             "lineWidth": 1.5,
@@ -503,6 +505,7 @@ def range_drag_javascript(
         window.__fluxuiRangeVisible = {str(visible).lower()};
         window.__fluxuiRangeDragging = false;
         window.__fluxuiRangeGroups = {{}};
+        window.__fluxuiRangeWidth = null;
         window.__fluxuiRangeExpansion = {{
           frame: null,
           timer: null,
@@ -633,6 +636,10 @@ def range_drag_javascript(
           const bounds = window.__fluxuiRangeBounds;
           const yLower = chart.convertToPixel({{yAxisIndex: 0}}, bounds.lower);
           const yUpper = chart.convertToPixel({{yAxisIndex: 0}}, bounds.upper);
+          const grid = chart.getModel()
+            .getComponent('grid')
+            .coordinateSystem
+            .getRect();
           const zr = chart.getZr();
           if (!zr) return;
           const displayList = zr.storage.getDisplayList();
@@ -642,18 +649,42 @@ def range_drag_javascript(
           if (
             Math.abs(groupY('range-lower') - yLower) < 0.01
             && Math.abs(groupY('range-upper') - yUpper) < 0.01
+            && window.__fluxuiRangeWidth === grid.width
           ) return;
+          window.__fluxuiRangeWidth = grid.width;
           chart.setOption({{
             graphic: [{{
               elements: [
                 {{
                   id: 'range-lower',
+                  left: grid.x,
                   top: yLower,
+                  children: [
+                    {{
+                      id: 'range-lower-hit',
+                      shape: {{width: grid.width}}
+                    }},
+                    {{
+                      id: 'range-lower-line',
+                      shape: {{x2: grid.width}}
+                    }}
+                  ],
                   invisible: !window.__fluxuiRangeVisible
                 }},
                 {{
                   id: 'range-upper',
+                  left: grid.x,
                   top: yUpper,
+                  children: [
+                    {{
+                      id: 'range-upper-hit',
+                      shape: {{width: grid.width}}
+                    }},
+                    {{
+                      id: 'range-upper-line',
+                      shape: {{x2: grid.width}}
+                    }}
+                  ],
                   invisible: !window.__fluxuiRangeVisible
                 }}
               ]

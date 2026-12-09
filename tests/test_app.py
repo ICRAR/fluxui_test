@@ -225,6 +225,13 @@ class TestRangeCheckGraph(unittest.TestCase):
         )
         self.assertTrue(
             all(
+                element["children"][0]["shape"]["width"] == 1
+                and element["children"][1]["shape"]["x2"] == 1
+                for element in elements
+            )
+        )
+        self.assertTrue(
+            all(
                 element["children"][1]["style"]["stroke"] == RANGE_GREEN
                 for element in elements
             )
@@ -311,6 +318,8 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertIn("attempts > 40", script)
         self.assertIn("getHtmlElement(id)", script)
         self.assertIn("installToken", script)
+        self.assertIn("getComponent('grid')", script)
+        self.assertIn("shape: {width: grid.width}", script)
 
     def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
         resolved = {
