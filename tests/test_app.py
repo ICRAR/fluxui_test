@@ -74,7 +74,15 @@ class TestChartAxisLimits(unittest.TestCase):
     def test_limits_without_overlay_use_only_l2(self) -> None:
         # Hidden L1 values must not affect the axis.
         options = self.chart(False, self.l1)
-        self.assert_axis_limits(options, 0.95, 2.05)
+        axis = options["yAxis"]
+        axis_min = axis.get("min")
+        axis_max = axis.get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertAlmostEqual(axis_min, 0.95)
+        self.assertAlmostEqual(axis_max, 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_options_are_accepted_by_nicegui(self) -> None:
@@ -111,7 +119,15 @@ class TestChartAxisLimits(unittest.TestCase):
         # Missing and infinite rejected values produce no points or axis changes.
         self.l1["Fco2"][2:4] = np.nan
         options = self.chart(True, self.l1)
-        self.assert_axis_limits(options, 0.95, 2.05)
+        axis = options["yAxis"]
+        axis_min = axis.get("min")
+        axis_max = axis.get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertAlmostEqual(axis_min, 0.95)
+        self.assertAlmostEqual(axis_max, 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_limits_when_only_flagged_values_are_finite(self) -> None:
@@ -349,7 +365,7 @@ class TestRangeCheckGraph(unittest.TestCase):
             {"lower": -40.0, "upper": 40.0},
         )
 
-    def test_data_bounds_exclude_range_check_values(self) -> None:
+    def test_hidden_range_bounds_exclude_axis_values(self) -> None:
         self.assertEqual(
             chart_data_bounds(
                 self.l2,
@@ -361,6 +377,29 @@ class TestRangeCheckGraph(unittest.TestCase):
             ),
             (1.0, 2.0),
         )
+        options = build_chart_options(
+            self.l2,
+            None,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            range_bounds={"lower": -50.0, "upper": 100.0},
+            range_visible=False,
+        )
+
+        axis = options["yAxis"]
+        axis_min = axis.get("min")
+        axis_max = axis.get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertAlmostEqual(axis_min, 0.95)
+        self.assertAlmostEqual(axis_max, 2.05)
+
+    def test_visible_range_bounds_are_included_in_axis_values(self) -> None:
         options = build_chart_options(
             self.l2,
             None,

@@ -701,13 +701,33 @@ def range_line_position_javascript(
     """
 
 
-def range_visibility_javascript(chart_id: int, visible: bool) -> str:
+def range_visibility_javascript(
+    chart_id: int,
+    visible: bool,
+    data_bounds: tuple[float, float] | None,
+    range_bounds: dict[str, float] | None,
+) -> str:
     """Show or hide both range lines without changing the plotted data."""
+    all_bounds = list(data_bounds or ())
+    if visible and range_bounds is not None:
+        all_bounds.extend((range_bounds["lower"], range_bounds["upper"]))
+    axis_option = "{}"
+    if all_bounds:
+        data_min = min(all_bounds)
+        data_max = max(all_bounds)
+        padding = (data_max - data_min) * 0.05
+        if padding == 0:
+            padding = max(abs(data_min) * 0.05, 1.0)
+        axis_option = (
+            f"{{min: {float(data_min - padding)}, "
+            f"max: {float(data_max + padding)}}}"
+        )
     return f"""
     (() => {{
       const chart = getElement({chart_id})?.chart;
       if (!chart || window.__fluxuiRangeChart !== chart) return;
       window.__fluxuiRangeVisible = {str(visible).lower()};
+      chart.setOption({{yAxis: {axis_option}}});
       for (const group of Object.values(window.__fluxuiRangeGroups || {{}})) {{
         window.__fluxuiRangeVisible ? group.show() : group.hide();
       }}
@@ -764,6 +784,7 @@ def build_chart_options(
     end: str,
     show_flagged: bool,
     range_bounds: dict[str, float] | None = None,
+    range_visible: bool = True,
 ) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
     l2_sub = _select_date_range(l2, start, end)
@@ -837,7 +858,7 @@ def build_chart_options(
                         }
                     )
 
-    if range_bounds is not None:
+    if range_visible and range_bounds is not None:
         lower = float(range_bounds["lower"])
         upper = float(range_bounds["upper"])
         if np.isfinite(lower) and np.isfinite(upper):
@@ -1610,8 +1631,32 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             )
                             chart = chart_ref.get(variable_name)
                             if chart is not None:
+                                start = start_date.value
+                                end = end_date.value
+                                if not start or not end:
+                                    return
+                                data_bounds = chart_data_bounds(
+                                    l2,
+                                    l1,
+                                    [variable_name],
+                                    start,
+                                    end,
+                                    bool(show_flagged.value),
+                                )
+                                bounds = graph_range_bounds(
+                                    variable_name,
+                                    applied_ranges,
+                                    range_drafts,
+                                    resolved_config,
+                                    overrides,
+                                )
                                 ui.run_javascript(
-                                    range_visibility_javascript(chart.id, visible)
+                                    range_visibility_javascript(
+                                        chart.id,
+                                        visible,
+                                        data_bounds,
+                                        bounds,
+                                    )
                                 )
 
                         visibility_button.on_click(toggle_range_visibility)
@@ -2110,6 +2155,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 end,
                 bool(show_flagged.value),
                 range_bounds=range_bounds,
+                range_visible=range_visibility.get(variable, True),
             )
             plot_area.clear()
             with plot_area:
