@@ -454,6 +454,7 @@ def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
                 "z": 5,
                 "tooltip": {"show": True, "formatter": label},
                 "children": [
+                    # An almost-transparent 12 px hit target keeps thin lines draggable.
                     {
                         "id": f"range-{bound_name}-hit",
                         "type": "rect",
@@ -522,6 +523,7 @@ def range_drag_javascript(
       const upper = {float(bounds["upper"])};
       window.__fluxuiRangeInstallToken =
         (window.__fluxuiRangeInstallToken || 0) + 1;
+      // Invalidate stale installers while retaining only the latest pre-mount edits.
       const installToken = window.__fluxuiRangeInstallToken;
       let attempts = 0;
       window.__fluxuiRangeCancelExpansion?.();
@@ -586,6 +588,7 @@ def range_drag_javascript(
           window.__fluxuiRangeExpansion.frame = requestAnimationFrame(() => {{
             state.frame = null;
             const now = performance.now();
+            // Cap edge-expansion redraws independently of pointer event frequency.
             if (now - state.lastUpdate < 100) return;
             const axis = chart.getOption().yAxis[0];
             let min = Number(axis.min);
@@ -623,6 +626,7 @@ def range_drag_javascript(
               }});
               return;
             }}
+            // Keep the dragged value at its pointer/edge pixel while the axis moves.
             const height = bottom - top;
             const newValue =
               min + ((bottom - anchorY) / height) * (max - min);
@@ -668,6 +672,7 @@ def range_drag_javascript(
           }});
         }};
         const syncVisibility = () => {{
+          // Store rendered groups because option objects are replaced on merge.
           const zr = chart.getZr();
           if (!zr) return;
           const groups = window.__fluxuiRangeGroups;
@@ -705,6 +710,7 @@ def range_drag_javascript(
             && Math.abs(groupY('range-upper') - yUpper) < 0.01
             && window.__fluxuiRangeWidth === grid.width
           ) return;
+          // Graphics are sized to the grid, not the full canvas or a magic width.
           window.__fluxuiRangeWidth = grid.width;
           chart.setOption({{
             graphic: [{{
@@ -1752,6 +1758,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         update_group_caption()
                         if not range_draft_has_bounds(range_drafts[variable_name]):
                             return
+                        # Bound-only edits update the active chart to preserve dataZoom.
                         chart = chart_ref.get(variable_name)
                         start = start_date.value
                         end = end_date.value

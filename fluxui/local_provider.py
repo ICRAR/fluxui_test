@@ -90,6 +90,7 @@ def export_netcdf(ds: xr.Dataset, output_path: Path) -> None:
             }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    # A unique temp path prevents concurrent writers from unlinking each other.
     tmp_path = output_path.with_name(
         f"{output_path.stem}.{uuid.uuid4().hex}.tmp{output_path.suffix}"
     )
@@ -592,6 +593,7 @@ class LocalProvider:
                     }
             netcdf_ds.to_netcdf(nc_temp)
             metadata_temp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            # Readers acquire the lock so they cannot observe a split publication.
             with self._lock:
                 nc_temp.replace(nc_path)
                 metadata_temp.replace(metadata_path)
@@ -628,6 +630,7 @@ class LocalProvider:
             "log": [],
         }
         with self._lock:
+            # One active job per site prevents overlapping QC over the same outputs.
             if any(
                 job["site"] == site and job["status"] in {"queued", "running"}
                 for job in self._jobs.values()
