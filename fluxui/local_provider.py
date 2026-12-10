@@ -9,6 +9,7 @@ The UI never imports this module directly; it only depends on FluxProvider.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -318,7 +319,49 @@ class LocalProvider:
             if not path.exists():
                 return None
             payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload.get("range_checks")
+        range_checks = payload.get("range_checks")
+        if range_checks is None:
+            return None
+        if not isinstance(range_checks, dict):
+            raise ValueError(
+                f"Invalid applied range metadata for {site}: "
+                "'range_checks' must be a mapping"
+            )
+
+        validated: dict[str, dict[str, Any]] = {}
+        for variable, spec in range_checks.items():
+            if not isinstance(spec, dict):
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "entry must be a mapping"
+                )
+            lower_value = spec.get("lower")
+            upper_value = spec.get("upper")
+            if lower_value is None or upper_value is None:
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower and upper are required"
+                )
+            try:
+                lower = float(lower_value)
+                upper = float(upper_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower and upper must be numeric"
+                ) from exc
+            if not math.isfinite(lower) or not math.isfinite(upper):
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower and upper must be finite"
+                )
+            if lower >= upper:
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower must be less than upper"
+                )
+            validated[str(variable)] = {**spec, "lower": lower, "upper": upper}
+        return validated
 
     def applied_exclude_dates(
         self, site: str

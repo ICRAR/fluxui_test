@@ -90,6 +90,42 @@ class TestFakeProvider(unittest.TestCase):
 
 
 class TestAnnualExport(unittest.TestCase):
+    def test_invalid_applied_range_metadata_is_reported(self) -> None:
+        invalid_entries = (
+            {"Fco2": {"lower": 1}},
+            {"Fco2": {"lower": "bad", "upper": 2}},
+            {"Fco2": {"lower": 1, "upper": float("inf")}},
+            {"Fco2": {"lower": 2, "upper": 1}},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            path = processed / "TestSite_L2_variables.json"
+            provider = LocalProvider(data_root=root)
+            for entries in invalid_entries:
+                with self.subTest(entries=entries):
+                    path.write_text(
+                        json.dumps({"range_checks": entries}),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(
+                        ValueError, "Invalid applied range metadata"
+                    ):
+                        provider.applied_range_checks("TestSite")
+
+    def test_missing_applied_range_metadata_remains_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            path = processed / "TestSite_L2_variables.json"
+            path.write_text("{}", encoding="utf-8")
+
+            provider = LocalProvider(data_root=root)
+
+            self.assertIsNone(provider.applied_range_checks("TestSite"))
+
     def test_open_dataset_does_not_reuse_file_after_atomic_replacement(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
