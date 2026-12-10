@@ -20,6 +20,7 @@ from fluxui.app import (
     graph_range_bounds,
     range_drag_javascript,
     range_line_position_javascript,
+    range_visibility_javascript,
     splitter_toggle_state,
     summary_rows,
     variable_metadata,
@@ -431,6 +432,25 @@ class TestRangeCheckGraph(unittest.TestCase):
 
         self.assertIn("yAxis:", script)
         self.assertNotIn("dataZoom", script)
+
+    def test_hidden_ranges_clear_axis_limits_without_data(self) -> None:
+        visibility_script = range_visibility_javascript(
+            42,
+            False,
+            None,
+            {"lower": -25.0, "upper": 50.0},
+        )
+        position_script = range_line_position_javascript(
+            42,
+            "upper",
+            50.0,
+            {"lower": -25.0, "upper": 50.0},
+            None,
+            False,
+        )
+
+        self.assertIn("min: null, max: null", visibility_script)
+        self.assertIn("yAxis: {min: null, max: null}", position_script)
 
     def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
         resolved = {

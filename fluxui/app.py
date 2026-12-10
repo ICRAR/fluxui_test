@@ -770,17 +770,20 @@ def range_line_position_javascript(
           window.__fluxuiRangeBounds.upper
         ] : [])
       ];
-      if (values.length === 0) return;
-      const dataMin = Math.min(...values);
-      const dataMax = Math.max(...values);
-      let padding = (dataMax - dataMin) * 0.05;
-      if (padding === 0) padding = Math.max(Math.abs(dataMin) * 0.05, 1);
-      chart.setOption({{
-        yAxis: {{
-          min: dataMin - padding,
-          max: dataMax + padding
-        }}
-      }});
+      if (values.length === 0) {{
+        chart.setOption({{yAxis: {{min: null, max: null}}}});
+      }} else {{
+        const dataMin = Math.min(...values);
+        const dataMax = Math.max(...values);
+        let padding = (dataMax - dataMin) * 0.05;
+        if (padding === 0) padding = Math.max(Math.abs(dataMin) * 0.05, 1);
+        chart.setOption({{
+          yAxis: {{
+            min: dataMin - padding,
+            max: dataMax + padding
+          }}
+        }});
+      }}
     }})();
     """
 
@@ -795,7 +798,7 @@ def range_visibility_javascript(
     all_bounds = list(data_bounds or ())
     if visible and range_bounds is not None:
         all_bounds.extend((range_bounds["lower"], range_bounds["upper"]))
-    axis_option = "{}"
+    axis_option = "{min: null, max: null}"
     if all_bounds:
         data_min = min(all_bounds)
         data_max = max(all_bounds)
