@@ -321,6 +321,14 @@ def range_draft_has_bounds(draft: dict[str, Any]) -> bool:
     return draft.get("lower") is not None and draft.get("upper") is not None
 
 
+def needs_range_chart_refresh(
+    chart_has_range_graphics: bool,
+    bounds: dict[str, float] | None,
+) -> bool:
+    """Return whether a newly valid range needs graphics installed."""
+    return not chart_has_range_graphics and bounds is not None
+
+
 def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     start_ts = pd.Timestamp(start)
     end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
@@ -1547,6 +1555,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
         range_visibility: dict[str, bool] = {}
         chart_ref: dict[str, Any] = {}
+        chart_has_range_graphics: dict[str, bool] = {}
         overrides = provider.load_l2_config(site)
 
         def render_checks(selected: str | list[str] | None) -> None:
@@ -1763,6 +1772,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             range_drafts,
                         )
                         if bounds is None:
+                            refresh()
+                            return
+                        if needs_range_chart_refresh(
+                            chart_has_range_graphics.get(variable_name, False),
+                            bounds,
+                        ):
                             refresh()
                             return
                         ui.run_javascript(
@@ -2372,6 +2387,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     "min-height: 0;"
                 )
                 chart_ref[variable] = chart
+                chart_has_range_graphics[variable] = range_bounds is not None
 
                 def handle_range_drag(event: Any) -> None:
                     payload = event.args
