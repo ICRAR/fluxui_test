@@ -199,7 +199,8 @@ multiple checks flag a record, a later check can overwrite an earlier cause;
 the per-check counts are not counts of every matching check. Date-exclusion
 windows share one QC code and are grouped in one row. Missing and other QC
 flags are reported separately when present. Older datasets without recorded
-applied-check details show only the total until L2 is rebuilt.
+applied-check details, or datasets whose metadata is invalid, show only the
+total until L2 is rebuilt.
 
 Per-check details come from the optional `AppliedQCSummaryProvider`
 capability. A provider that implements only the original `FluxProvider`

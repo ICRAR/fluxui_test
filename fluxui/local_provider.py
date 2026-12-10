@@ -432,6 +432,8 @@ class LocalProvider:
         if not path.exists():
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError(f"Invalid variable metadata in {path}")
         summary = payload.get("qc_summary")
         if summary is None:
             return None

@@ -250,6 +250,21 @@ class TestOptionalSummaryCapability(unittest.TestCase):
         provider = cast(FluxProvider, LegacyProvider())
         self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
 
+    def test_provider_errors_in_summary_are_treated_as_unavailable(self) -> None:
+        class BrokenProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise ValueError("invalid metadata")
+
+        provider = cast(FluxProvider, BrokenProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+        class UnreadableProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise OSError("unreadable metadata")
+
+        provider = cast(FluxProvider, UnreadableProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
     def test_supporting_provider_returns_its_summary(self) -> None:
         provider = FakeProvider()
         self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))

@@ -22,7 +22,7 @@ from fluxcore.services.metadata.qc_config_schema import (
     VariableQCSpec,
 )
 
-from fluxui.app import build_qc_summary
+from fluxui.app import build_qc_summary, provider_applied_qc_summary
 from fluxui.fake_provider import FakeProvider
 from fluxui.local_provider import LocalProvider
 
@@ -458,6 +458,12 @@ class TestYamlCommentPreservation(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "Invalid QC summary metadata"):
                 provider.applied_qc_summary("TestSite")
+            self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+            path.write_text("[]", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Invalid variable metadata"):
+                provider.applied_qc_summary("TestSite")
+            self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
 
 
 class TestEnabledChecks(unittest.TestCase):

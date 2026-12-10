@@ -498,10 +498,15 @@ def build_chart_options(
 def provider_applied_qc_summary(
     provider: FluxProvider, site: str
 ) -> AppliedQCSummary | None:
-    """Return applied QC metadata, or None if the provider lacks the capability."""
+    """Return applied QC metadata, or None when unavailable or unsupported."""
     if not isinstance(provider, AppliedQCSummaryProvider):
         return None
-    return provider.applied_qc_summary(site)
+    try:
+        return provider.applied_qc_summary(site)
+    except (OSError, ValueError):
+        # Summary details are optional: malformed or unreadable metadata must
+        # not prevent the dataset from loading.
+        return None
 
 
 def build_qc_summary(
@@ -1733,8 +1738,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 )
             elif not summary_available:
                 summary_status.set_text(
-                    "Applied-check details unavailable for this dataset. "
-                    "Run L2 to record them."
+                    "Applied-check details unavailable or invalid for this "
+                    "dataset. Run L2 to record them."
                 )
             elif f"{variable}_QCFlag" not in l2:
                 summary_status.set_text("QC flags are unavailable for this variable.")
