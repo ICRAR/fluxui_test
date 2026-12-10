@@ -14,6 +14,7 @@ functions or TERN pipeline code directly.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import date, datetime
@@ -40,6 +41,7 @@ MAUVE_BARK = "#5C4742"
 TERRACOTTA_CLAY = "#8D5B4C"
 ESPRESSO = "#5A2A27"
 EUCALYPTUS = "#7C5151"
+RANGE_GREEN = "#5E8C61"
 
 
 class _XAxisOptions(TypedDict):
@@ -87,6 +89,7 @@ class ChartOptions(TypedDict):
     yAxis: _YAxisOptions
     dataZoom: list[dict[str, Any]]
     series: list[_LineSeries | _ScatterSeries]
+    graphic: NotRequired[list[dict[str, Any]]]
 
 
 def variable_metadata(ds: xr.Dataset) -> dict[str, dict[str, Any]]:
@@ -334,8 +337,24 @@ def range_draft_changes(
         upper = draft.get("upper")
         if lower is None or upper is None:
             raise ValueError(f"Enter both range bounds for {variable}")
-        changes[variable] = {"lower": float(lower), "upper": float(upper)}
+        changes[variable] = {
+            "lower": float(lower),
+            "upper": float(upper),
+        }
     return changes
+
+
+def range_draft_has_bounds(draft: dict[str, Any]) -> bool:
+    """Return whether an edit draft contains both numeric bounds."""
+    return draft.get("lower") is not None and draft.get("upper") is not None
+
+
+def needs_range_chart_refresh(
+    chart_has_range_graphics: bool,
+    bounds: dict[str, float] | None,
+) -> bool:
+    """Return whether a newly valid range needs graphics installed."""
+    return not chart_has_range_graphics and bounds is not None
 
 
 def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
@@ -401,6 +420,584 @@ def splitter_toggle_state(
     return 0, [0, limits[1]]
 
 
+def _float_bounds(value: dict[str, Any] | None) -> dict[str, float] | None:
+    """Normalize a range-check mapping to finite float bounds."""
+    if value is None:
+        return None
+    lower = value.get("lower")
+    upper = value.get("upper")
+    if lower is None or upper is None:
+        return None
+    try:
+        lower_f = float(lower)
+        upper_f = float(upper)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(lower_f) or not np.isfinite(upper_f) or lower_f >= upper_f:
+        return None
+    return {"lower": lower_f, "upper": upper_f}
+
+
+def effective_range_bounds(
+    variable: str,
+    resolved_config: dict[str, dict[str, Any]],
+    overrides: dict[str, Any],
+    range_drafts: dict[str, dict[str, Any]],
+) -> dict[str, float] | None:
+    """Return the range check that is currently effective for the variable."""
+    fields = resolved_config.get(variable, {}).get("fields", {})
+    range_info = fields.get("range_check")
+    draft = range_drafts.get(variable)
+    if draft is not None:
+        if draft.get("use_default"):
+            default = range_info.get("default_value") if range_info else None
+            return _float_bounds(default)
+        draft_lower = draft.get("lower")
+        draft_upper = draft.get("upper")
+        if draft_lower is None or draft_upper is None:
+            return None
+        return _float_bounds({"lower": draft_lower, "upper": draft_upper})
+    current = range_info["value"] if range_info else None
+    if current is not None:
+        return _float_bounds(current)
+    site_range = (overrides.get(variable) or {}).get("range_check")
+    return _float_bounds(site_range)
+
+
+def graph_range_bounds(
+    variable: str,
+    applied_ranges: dict[str, dict[str, Any]] | None,
+    range_drafts: dict[str, dict[str, Any]],
+    resolved_config: dict[str, dict[str, Any]],
+    overrides: dict[str, Any],
+) -> dict[str, float] | None:
+    """Return an edit preview or the range applied to the loaded dataset."""
+    draft = range_drafts.get(variable)
+    if draft is not None:
+        return effective_range_bounds(
+            variable, resolved_config, overrides, range_drafts
+        )
+    if applied_ranges is None:
+        return None
+    return _float_bounds(applied_ranges.get(variable))
+
+
+def drag_edit_bounds(
+    variable: str,
+    graph_bounds: dict[str, float] | None,
+    resolved_config: dict[str, dict[str, Any]],
+    overrides: dict[str, Any],
+    range_drafts: dict[str, dict[str, Any]],
+) -> dict[str, float] | None:
+    """Return configured edit bounds, falling back to the visible graph bounds."""
+    return effective_range_bounds(
+        variable, resolved_config, overrides, range_drafts
+    ) or graph_bounds
+
+
+def dragged_range_draft(
+    bound: str,
+    value: float,
+    edit_bounds: dict[str, float],
+) -> dict[str, float]:
+    """Build a draft from a drag while preserving the untouched edit bound."""
+    if bound not in {"lower", "upper"}:
+        raise ValueError(f"Unsupported range bound: {bound}")
+    draft = dict(edit_bounds)
+    draft[bound] = round(float(value), 2)
+    lower = draft["lower"]
+    upper = draft["upper"]
+    if not np.isfinite(lower) or not np.isfinite(upper) or lower >= upper:
+        raise ValueError("Range lower bound must be less than the upper bound")
+    return draft
+
+
+def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
+    """Build draggable green lower/upper bound lines for the chart."""
+    elements: list[dict[str, Any]] = []
+    for bound_name, label in (("lower", "Lower bound"), ("upper", "Upper bound")):
+        elements.append(
+            {
+                "id": f"range-{bound_name}",
+                "type": "group",
+                "draggable": "vertical",
+                "left": 0,
+                "top": "50%",
+                "bounding": "raw",
+                "cursor": "ns-resize",
+                "z": 5,
+                "tooltip": {"show": True, "formatter": label},
+                "children": [
+                    # An almost-transparent 12 px hit target keeps thin lines draggable.
+                    {
+                        "id": f"range-{bound_name}-hit",
+                        "type": "rect",
+                        "shape": {"x": 0, "y": -6, "width": 1, "height": 12},
+                        "style": {"fill": "rgba(94, 140, 97, 0.001)"},
+                        "z2": 20,
+                    },
+                    {
+                        "id": f"range-{bound_name}-line",
+                        "type": "line",
+                        "shape": {"x1": 0, "y1": 0, "x2": 1, "y2": 0},
+                        "style": {
+                            "stroke": RANGE_GREEN,
+                            "lineWidth": 1.5,
+                            "lineDash": [6, 4],
+                        },
+                        "z2": 20,
+                    },
+                ],
+                ":ondragstart": (
+                    "function () { const chartId = this.__fluxuiRangeChartId; "
+                    "if (chartId !== window.__fluxuiRangeChartId) return; "
+                    "window.__fluxuiRangeDragging = true; "
+                    "window.__fluxuiRangeCancelExpansion?.(); }"
+                ),
+                ":ondrag": (
+                    "function (event) { const chartId = this.__fluxuiRangeChartId; "
+                    "const chart = window.__fluxuiRangeChart; "
+                    "if (chartId === window.__fluxuiRangeChartId && chart) { "
+                    "window.__fluxuiRangeDragValue = Math.round("
+                    "chart.convertFromPixel({yAxisIndex: 0}, this.y) "
+                    "* 100) / 100; window.__fluxuiRangeExpand?.("
+                    f"chart, '{bound_name}', this, "
+                    "window.__fluxuiRangeDragValue, event.offsetY); } }"
+                ),
+                ":ondragend": (
+                    "function () { const id = this.__fluxuiRangeChartId; "
+                    "const chart = window.__fluxuiRangeChart; "
+                    "if (id !== window.__fluxuiRangeChartId || !chart) return; "
+                    "const value = Math.round("
+                    "Number(chart.convertFromPixel({yAxisIndex: 0}, this.y)) "
+                    "* 100) / 100; window.__fluxuiRangeDragValue = value; "
+                    f"window.__fluxuiRangeBounds['{bound_name}'] = value; "
+                    "window.__fluxuiRangeDragging = false; "
+                    "window.__fluxuiRangeCancelExpansion?.(); "
+                    f"if (id != null) getElement(id).$emit('range_drag', "
+                    f"{{name: '{bound_name}', value: value, variable: "
+                    f"{json.dumps(variable)}, chart_id: id}}); }}"
+                ),
+            }
+        )
+    return elements
+
+
+def range_drag_javascript(
+    chart_id: int,
+    bounds: dict[str, float],
+    data_bounds: tuple[float, float] | None,
+    visible: bool = True,
+) -> str:
+    """Position the draggable range lines and keep them aligned on resize."""
+    return f"""
+    (() => {{
+      const id = {chart_id};
+      const lower = {float(bounds["lower"])};
+      const upper = {float(bounds["upper"])};
+      window.__fluxuiRangeInstallToken =
+        (window.__fluxuiRangeInstallToken || 0) + 1;
+      // Invalidate stale installers while retaining only the latest pre-mount edits.
+      const installToken = window.__fluxuiRangeInstallToken;
+      let attempts = 0;
+      window.__fluxuiRangeCancelExpansion?.();
+      window.__fluxuiRangeObserver?.disconnect();
+      window.__fluxuiRangePending ||= {{}};
+      const install = () => {{
+        if (window.__fluxuiRangeInstallToken !== installToken) return;
+        if (++attempts > 40) return;
+        const comp = getElement(id);
+        const html = getHtmlElement(id);
+        if (!html || !comp?.chart) {{
+          setTimeout(install, 50);
+          return;
+        }}
+        if (window.__fluxuiRangeInstallToken !== installToken) return;
+        const chart = comp.chart;
+        const pending = window.__fluxuiRangePending[id] || {{}};
+        const initialBounds = pending.bounds || {{lower: lower, upper: upper}};
+        const initialDataBounds =
+          pending.dataBounds !== undefined
+            ? pending.dataBounds
+            : {(
+                f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+                if data_bounds is not None
+                else "null"
+            )};
+        const initialVisible =
+          pending.visible !== undefined ? pending.visible : {str(visible).lower()};
+        window.__fluxuiRangeChart = chart;
+        window.__fluxuiRangeChartId = id;
+        window.__fluxuiRangeBounds = initialBounds;
+        window.__fluxuiRangeDataBounds = initialDataBounds;
+        window.__fluxuiRangeVisible = initialVisible;
+        delete window.__fluxuiRangePending[id];
+        window.__fluxuiRangeDragging = false;
+        window.__fluxuiRangeGroups = {{}};
+        window.__fluxuiRangeWidth = null;
+        window.__fluxuiRangeExpansion = {{
+          frame: null,
+          timer: null,
+          direction: null,
+          lastUpdate: 0
+        }};
+        window.__fluxuiRangeCancelExpansion = () => {{
+          const expansion = window.__fluxuiRangeExpansion;
+          if (expansion.frame !== null) cancelAnimationFrame(expansion.frame);
+          if (expansion.timer !== null) clearTimeout(expansion.timer);
+          expansion.frame = null;
+          expansion.timer = null;
+          expansion.direction = null;
+        }};
+        window.__fluxuiRangeExpand = (
+          activeChart, boundName, group, value, pointerY
+        ) => {{
+          if (activeChart !== chart) return;
+          const state = window.__fluxuiRangeExpansion;
+          state.boundName = boundName;
+          state.group = group;
+          state.value = value;
+          state.pointerY = pointerY;
+          if (state.frame !== null) return;
+          window.__fluxuiRangeExpansion.frame = requestAnimationFrame(() => {{
+            state.frame = null;
+            const now = performance.now();
+            // Cap edge-expansion redraws independently of pointer event frequency.
+            if (now - state.lastUpdate < 100) return;
+            const axis = chart.getOption().yAxis[0];
+            let min = Number(axis.min);
+            let max = Number(axis.max);
+            if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+            const top = chart.convertToPixel({{yAxisIndex: 0}}, max);
+            const bottom = chart.convertToPixel({{yAxisIndex: 0}}, min);
+            const span = max - min;
+            let anchorY = pointerY;
+            if (pointerY < top) {{
+              state.direction = 'upper';
+              max += span * 0.01;
+              anchorY = top;
+            }} else if (pointerY > bottom) {{
+              state.direction = 'lower';
+              min -= span * 0.01;
+              anchorY = bottom;
+            }} else {{
+              state.direction = null;
+              if (state.timer !== null) {{
+                clearTimeout(state.timer);
+                state.timer = null;
+              }}
+              const pointerValue =
+                min + ((bottom - pointerY) / (bottom - top)) * (max - min);
+              window.__fluxuiRangeBounds[boundName] =
+                Math.round(pointerValue * 100) / 100;
+              chart.setOption({{
+                graphic: [{{
+                  elements: [{{
+                    id: `range-${{boundName}}`,
+                    top: pointerY
+                  }}]
+                }}]
+              }});
+              return;
+            }}
+            // Keep the dragged value at its pointer/edge pixel while the axis moves.
+            const height = bottom - top;
+            const newValue =
+              min + ((bottom - anchorY) / height) * (max - min);
+            window.__fluxuiRangeBounds[boundName] =
+              Math.round(newValue * 100) / 100;
+            window.__fluxuiRangeDragValue =
+              window.__fluxuiRangeBounds[boundName];
+            const yFor = rangeValue =>
+              bottom - ((rangeValue - min) / (max - min)) * height;
+            const draggedLine = `range-${{boundName}}`;
+            const otherLine =
+              boundName === 'lower' ? 'range-upper' : 'range-lower';
+            const otherValue =
+              boundName === 'lower'
+                ? window.__fluxuiRangeBounds.upper
+                : window.__fluxuiRangeBounds.lower;
+            chart.setOption({{
+              yAxis: {{min: min, max: max}},
+              graphic: [{{
+                elements: [
+                  {{id: draggedLine, top: anchorY}},
+                  {{id: otherLine, top: yFor(otherValue)}}
+                ]
+              }}]
+            }});
+            state.lastUpdate = now;
+            if (
+              state.timer === null
+              && window.__fluxuiRangeDragging
+              && state.direction !== null
+            ) {{
+              state.timer = setTimeout(() => {{
+                state.timer = null;
+                window.__fluxuiRangeExpand?.(
+                  chart,
+                  state.boundName,
+                  state.group,
+                  state.value,
+                  state.pointerY
+                );
+              }}, 100);
+            }}
+          }});
+        }};
+        const syncVisibility = () => {{
+          // Store rendered groups because option objects are replaced on merge.
+          const zr = chart.getZr();
+          if (!zr) return;
+          const groups = window.__fluxuiRangeGroups;
+          for (const name of ['range-lower', 'range-upper']) {{
+            if (!groups[name]) {{
+              groups[name] = zr.storage.getDisplayList().find(
+                element => element.parent?.id === name
+              )?.parent;
+            }}
+            const group = groups[name];
+            if (group) {{
+              group.__fluxuiRangeChartId = id;
+              window.__fluxuiRangeVisible ? group.show() : group.hide();
+            }}
+          }}
+        }};
+        const apply = () => {{
+          if (window.__fluxuiRangeDragging) return;
+          if (window.__fluxuiRangeChart !== chart || chart.isDisposed()) return;
+          const bounds = window.__fluxuiRangeBounds;
+          const yLower = chart.convertToPixel({{yAxisIndex: 0}}, bounds.lower);
+          const yUpper = chart.convertToPixel({{yAxisIndex: 0}}, bounds.upper);
+          const grid = chart.getModel()
+            .getComponent('grid')
+            .coordinateSystem
+            .getRect();
+          const zr = chart.getZr();
+          if (!zr) return;
+          const displayList = zr.storage.getDisplayList();
+          const groupY = name => displayList.find(
+            element => element.parent?.id === name
+          )?.parent?.y;
+          if (
+            Math.abs(groupY('range-lower') - yLower) < 0.01
+            && Math.abs(groupY('range-upper') - yUpper) < 0.01
+            && window.__fluxuiRangeWidth === grid.width
+          ) return;
+          // Graphics are sized to the grid, not the full canvas or a magic width.
+          window.__fluxuiRangeWidth = grid.width;
+          chart.setOption({{
+            graphic: [{{
+              elements: [
+                {{
+                  id: 'range-lower',
+                  left: grid.x,
+                  top: yLower,
+                  children: [
+                    {{
+                      id: 'range-lower-hit',
+                      shape: {{width: grid.width}}
+                    }},
+                    {{
+                      id: 'range-lower-line',
+                      shape: {{x2: grid.width}}
+                    }}
+                  ],
+                  invisible: !window.__fluxuiRangeVisible
+                }},
+                {{
+                  id: 'range-upper',
+                  left: grid.x,
+                  top: yUpper,
+                  children: [
+                    {{
+                      id: 'range-upper-hit',
+                      shape: {{width: grid.width}}
+                    }},
+                    {{
+                      id: 'range-upper-line',
+                      shape: {{x2: grid.width}}
+                    }}
+                  ],
+                  invisible: !window.__fluxuiRangeVisible
+                }}
+              ]
+            }}]
+          }});
+          syncVisibility();
+        }};
+        chart.on('finished', () => {{
+          apply();
+          syncVisibility();
+        }});
+        apply();
+        syncVisibility();
+        window.__fluxuiRangeObserver?.disconnect();
+        window.__fluxuiRangeObserver = new ResizeObserver(apply);
+        window.__fluxuiRangeObserver.observe(comp.$el);
+      }};
+      install();
+    }})();
+    """
+
+
+def range_line_position_javascript(
+    chart_id: int,
+    bound_name: str,
+    value: float,
+    bounds: dict[str, float],
+    data_bounds: tuple[float, float] | None = None,
+    visible: bool = True,
+) -> str:
+    """Place one range line without rebuilding the chart series."""
+    if bound_name not in {"lower", "upper"}:
+        raise ValueError(f"Unsupported range bound: {bound_name}")
+    return f"""
+    (() => {{
+      window.__fluxuiRangePending ||= {{}};
+      const pending = window.__fluxuiRangePending[{chart_id}] || {{}};
+      pending.bounds = {{
+        lower: {float(bounds["lower"])},
+        upper: {float(bounds["upper"])}
+      }};
+      pending.dataBounds = {(
+          f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+          if data_bounds is not None
+          else "window.__fluxuiRangeDataBounds || null"
+      )};
+      pending.visible = {str(visible).lower()};
+      window.__fluxuiRangePending[{chart_id}] = pending;
+      const comp = getElement({chart_id});
+      const chart = comp?.chart;
+      if (!chart || window.__fluxuiRangeChart !== chart) return;
+      delete window.__fluxuiRangePending[{chart_id}];
+      const value = {float(value)};
+      window.__fluxuiRangeBounds['{bound_name}'] = value;
+      window.__fluxuiRangeBounds.lower = {float(bounds["lower"])};
+      window.__fluxuiRangeBounds.upper = {float(bounds["upper"])};
+      const dataBounds = {(
+          f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+          if data_bounds is not None
+          else "window.__fluxuiRangeDataBounds"
+      )};
+      const values = [
+        ...(dataBounds || []),
+        ...({str(visible).lower()} ? [
+          window.__fluxuiRangeBounds.lower,
+          window.__fluxuiRangeBounds.upper
+        ] : [])
+      ];
+      if (values.length === 0) {{
+        chart.setOption({{yAxis: {{min: null, max: null}}}});
+      }} else {{
+        const dataMin = Math.min(...values);
+        const dataMax = Math.max(...values);
+        let padding = (dataMax - dataMin) * 0.05;
+        if (padding === 0) padding = Math.max(Math.abs(dataMin) * 0.05, 1);
+        chart.setOption({{
+          yAxis: {{
+            min: dataMin - padding,
+            max: dataMax + padding
+          }}
+        }});
+      }}
+    }})();
+    """
+
+
+def range_visibility_javascript(
+    chart_id: int,
+    visible: bool,
+    data_bounds: tuple[float, float] | None,
+    range_bounds: dict[str, float] | None,
+) -> str:
+    """Show or hide both range lines without changing the plotted data."""
+    serialized_range = (
+        json.dumps(range_bounds) if range_bounds is not None else "null"
+    )
+    all_bounds = list(data_bounds or ())
+    if visible and range_bounds is not None:
+        all_bounds.extend((range_bounds["lower"], range_bounds["upper"]))
+    axis_option = "{min: null, max: null}"
+    if all_bounds:
+        data_min = min(all_bounds)
+        data_max = max(all_bounds)
+        padding = (data_max - data_min) * 0.05
+        if padding == 0:
+            padding = max(abs(data_min) * 0.05, 1.0)
+        axis_option = (
+            f"{{min: {float(data_min - padding)}, "
+            f"max: {float(data_max + padding)}}}"
+        )
+    return f"""
+    (() => {{
+      window.__fluxuiRangePending ||= {{}};
+      const pending = window.__fluxuiRangePending[{chart_id}] || {{}};
+      pending.visible = {str(visible).lower()};
+      pending.dataBounds = {(
+          f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+          if data_bounds is not None
+          else "null"
+      )};
+      if ({serialized_range}) {{
+        pending.bounds = {serialized_range};
+      }}
+      window.__fluxuiRangePending[{chart_id}] = pending;
+      const chart = getElement({chart_id})?.chart;
+      if (!chart || window.__fluxuiRangeChart !== chart) return;
+      delete window.__fluxuiRangePending[{chart_id}];
+      window.__fluxuiRangeVisible = {str(visible).lower()};
+      chart.setOption({{yAxis: {axis_option}}});
+      for (const group of Object.values(window.__fluxuiRangeGroups || {{}})) {{
+        window.__fluxuiRangeVisible ? group.show() : group.hide();
+      }}
+    }})();
+    """
+
+
+def chart_data_bounds(
+    l2: xr.Dataset,
+    l1: xr.Dataset | None,
+    names: list[str],
+    start: str,
+    end: str,
+    show_flagged: bool,
+    *,
+    applied: AppliedQCSummary | None = None,
+) -> tuple[float, float] | None:
+    """Return finite selected-series bounds without range-check values."""
+    finite: list[float] = []
+    l2_sub = _select_date_range(l2, start, end)
+    l1_sub = _select_date_range(l1, start, end) if l1 is not None else None
+
+    for name in names:
+        values = np.asarray(l2_sub[name].to_numpy(), dtype=float)
+        usable = values[np.isfinite(values)]
+        if usable.size:
+            finite.extend((float(usable.min()), float(usable.max())))
+
+        flag_name = f"{name}_QCFlag"
+        if (
+            not show_flagged
+            or l1_sub is None
+            or name not in l1_sub
+            or flag_name not in l2_sub
+        ):
+            continue
+        flag_da = l2_sub[flag_name]
+        flags = np.asarray(flag_da.to_numpy(), dtype=int)
+        rejected = ~np.isin(flags, _good_codes(_qc_code_map(flag_da, applied)))
+        aligned_l1 = l1_sub[name].reindex(time=l2_sub["time"])
+        overlay = np.asarray(aligned_l1.to_numpy(), dtype=float)[rejected]
+        usable_overlay = overlay[np.isfinite(overlay)]
+        if usable_overlay.size:
+            finite.extend(
+                (float(usable_overlay.min()), float(usable_overlay.max()))
+            )
+
+    return (min(finite), max(finite)) if finite else None
+
+
 def build_chart_options(
     l2: xr.Dataset,
     l1: xr.Dataset | None,
@@ -411,6 +1008,8 @@ def build_chart_options(
     show_flagged: bool,
     *,
     applied: AppliedQCSummary | None = None,
+    range_bounds: dict[str, float] | None = None,
+    range_visible: bool = True,
 ) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
     if applied is not None and l2.attrs.get("qc_summary_id") != applied["dataset_id"]:
@@ -487,6 +1086,13 @@ def build_chart_options(
                         }
                     )
 
+    if range_visible and range_bounds is not None:
+        lower = float(range_bounds["lower"])
+        upper = float(range_bounds["upper"])
+        if np.isfinite(lower) and np.isfinite(upper):
+            finite_min.append(lower)
+            finite_max.append(upper)
+
     y_axis: _YAxisOptions = {
         "type": "value",
         "name": "Value",
@@ -495,7 +1101,12 @@ def build_chart_options(
         "nameGap": 42,
         "axisLine": {"show": True},
         "axisLabel": {
-            ":formatter": "value => Math.round(Number(value)).toString()",
+            ":formatter": (
+                "value => { const number = Number(value); "
+                "if (!Number.isFinite(number)) return ''; "
+                "return number === 0 ? '0' : "
+                "Number(number.toFixed(2)).toString(); }"
+            ),
         },
     }
     if finite_min and finite_max:
@@ -507,7 +1118,7 @@ def build_chart_options(
         y_axis["min"] = data_min - padding
         y_axis["max"] = data_max + padding
 
-    return {
+    options: ChartOptions = {
         "animation": False,
         "tooltip": {"trigger": "axis", "axisPointer": {"type": "cross"}},
         "legend": {"type": "scroll", "data": legend, "top": 0},
@@ -523,11 +1134,17 @@ def build_chart_options(
         },
         "yAxis": y_axis,
         "dataZoom": [
-            {"type": "inside", "start": 0, "end": 100},
+            {
+                "type": "inside",
+                "start": 0,
+                "end": 100,
+                "filterMode": "none",
+            },
             {
                 "type": "slider",
                 "start": 0,
                 "end": 100,
+                "filterMode": "none",
                 "backgroundColor": SILVER,
                 "borderColor": TAUPE,
                 "fillerColor": "rgba(141, 91, 76, 0.22)",
@@ -544,6 +1161,9 @@ def build_chart_options(
         ],
         "series": series,
     }
+    if range_bounds is not None and names:
+        options["graphic"] = [{"elements": _range_graphic_elements(names[0])}]
+    return options
 
 
 def _validate_applied_qc_summary(value: object) -> AppliedQCSummary | None:
@@ -1064,7 +1684,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     ).style(f"color: {TERRACOTTA_CLAY};").tooltip(
                         "Line series show L2 values (QC-flagged records are masked "
                         "to NaN). Red points, when enabled, show the pre-QC L1 "
-                        "values that L2 rejected."
+                        "values that L2 rejected. Green dashed lines show the "
+                        "range-check lower and upper bounds; drag them to adjust "
+                        "the rule."
                     )
 
         with workspace.after:
@@ -1132,8 +1754,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         applied_summary = provider_applied_qc_summary(provider, site)
         range_drafts: dict[str, dict[str, Any]] = {}
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
+        range_visibility: dict[str, bool] = {}
+        chart_ref: dict[str, Any] = {}
+        chart_has_range_graphics: dict[str, bool] = {}
+        overrides = provider.load_l2_config(site)
 
         def render_checks(selected: str | list[str] | None) -> None:
+            nonlocal overrides
             checks_editor.clear()
             if applied_ranges is None or applied_exclusions is None:
                 applied_status.set_text(
@@ -1209,20 +1836,14 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 range_info = fields.get("range_check")
                 current = range_info["value"] if range_info else None
                 default = range_info.get("default_value") if range_info else None
-                site_range = (overrides.get(variable) or {}).get("range_check")
                 applied = (applied_ranges or {}).get(variable)
 
+                bounds = effective_range_bounds(
+                    variable, resolved_config, overrides, range_drafts
+                )
                 draft = range_drafts.get(variable)
                 if draft is not None:
                     use_default = draft["use_default"]
-                    initial = (
-                        default
-                        if use_default
-                        else {
-                            "lower": draft.get("lower"),
-                            "upper": draft.get("upper"),
-                        }
-                    )
                     source = (
                         "default"
                         if use_default and default is not None
@@ -1231,13 +1852,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         else "site"
                     )
                 elif current is None:
-                    initial = site_range
-                    source = "site" if initial else "none"
+                    source = "site" if bounds is not None else "none"
                     use_default = source != "site"
                 else:
-                    initial = current
                     source = range_info["source"]
                     use_default = source != "site"
+                initial = bounds
 
                 if draft is not None:
                     source_label_text = (
@@ -1305,11 +1925,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         lower_input = ui.number(
                             label="Lower",
                             value=initial.get("lower") if initial else None,
-                        ).props("dense").classes("flex-1 config-input")
+                        ).props("dense step=0.01").classes("flex-1 config-input")
                         upper_input = ui.number(
                             label="Upper",
                             value=initial.get("upper") if initial else None,
-                        ).props("dense").classes("flex-1 config-input")
+                        ).props("dense step=0.01").classes("flex-1 config-input")
                     if source != "site":
                         lower_input.disable()
                         upper_input.disable()
@@ -1319,87 +1939,249 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     state["lower"] = lower_input
                     state["upper"] = upper_input
 
+                    def persist_bound_change(
+                        bound: str,
+                        variable_name: str = variable,
+                        row_state: dict[str, Any] = state,
+                    ) -> None:
+                        other = "upper" if bound == "lower" else "lower"
+                        edited_value = row_state[bound].value
+                        other_value = row_state[other].value
+                        if edited_value is not None:
+                            edited_value = round(float(edited_value), 2)
+                            if row_state[bound].value != edited_value:
+                                row_state[bound].set_value(edited_value)
+                        if other_value is not None:
+                            other_value = float(other_value)
+                        values = {bound: edited_value, other: other_value}
+                        lower = values["lower"]
+                        upper = values["upper"]
+                        if (
+                            lower is not None
+                            and upper is not None
+                            and lower >= upper
+                        ):
+                            ui.notify(
+                                "Range lower bound must be less than the upper bound",
+                                type="warning",
+                            )
+                            return
+                        range_drafts[variable_name] = {
+                            "use_default": row_state["use_default"],
+                            "lower": lower,
+                            "upper": upper,
+                            "edited_bound": bound,
+                            "enabled": enabled_checkbox.value,
+                        }
+                        update_group_caption()
+                        if not range_draft_has_bounds(range_drafts[variable_name]):
+                            return
+                        # Bound-only edits update the active chart to preserve dataZoom.
+                        chart = chart_ref.get(variable_name)
+                        start = start_date.value
+                        end = end_date.value
+                        if chart is None or not start or not end:
+                            refresh()
+                            return
+                        bounds = drag_edit_bounds(
+                            variable_name,
+                            graph_range_bounds(
+                                variable_name,
+                                applied_ranges,
+                                range_drafts,
+                                resolved_config,
+                                overrides,
+                            ),
+                            resolved_config,
+                            overrides,
+                            range_drafts,
+                        )
+                        if bounds is None:
+                            refresh()
+                            return
+                        if needs_range_chart_refresh(
+                            chart_has_range_graphics.get(variable_name, False),
+                            bounds,
+                        ):
+                            refresh()
+                            return
+                        ui.run_javascript(
+                            range_line_position_javascript(
+                                chart.id,
+                                bound,
+                                float(bounds[bound]),
+                                bounds,
+                                chart_data_bounds(
+                                    l2,
+                                    l1,
+                                    [variable_name],
+                                    start,
+                                    end,
+                                    bool(show_flagged.value),
+                                    applied=applied_summary,
+                                ),
+                                range_visibility.get(variable_name, True),
+                            )
+                        )
+
                     def persist_draft(
                         variable_name: str = variable,
                         row_state: dict[str, Any] = state,
                     ) -> None:
+                        lower = row_state["lower"].value
+                        upper = row_state["upper"].value
                         range_drafts[variable_name] = {
                             "use_default": row_state["use_default"],
-                            "lower": row_state["lower"].value,
-                            "upper": row_state["upper"].value,
+                            "lower": lower,
+                            "upper": upper,
                             "enabled": enabled_checkbox.value,
                         }
                         update_group_caption()
+                        refresh()
 
                     def persist_input_change(
                         _event: Any,
-                        save_draft: Callable[[], None] = persist_draft,
+                        bound: str,
                     ) -> None:
-                        save_draft()
+                        persist_bound_change(bound)
 
-                    lower_input.on_value_change(persist_input_change)
-                    upper_input.on_value_change(persist_input_change)
-                    enabled_checkbox.on_value_change(persist_input_change)
+                    lower_input.on_value_change(
+                        lambda event: persist_input_change(event, "lower")
+                    )
+                    upper_input.on_value_change(
+                        lambda event: persist_input_change(event, "upper")
+                    )
+                    enabled_checkbox.on_value_change(lambda _event: persist_draft())
 
-                    if state["use_default"]:
-                        override_button = add_action_button(
-                            "edit", "Override for site"
+                    with ui.row().classes("items-center no-wrap gap-1"):
+                        lines_visible = range_visibility.get(variable, True)
+                        visibility_button = add_action_button(
+                            "visibility" if lines_visible else "visibility_off",
+                            (
+                                "Hide range lines"
+                                if lines_visible
+                                else "Show range lines"
+                            ),
                         )
 
-                        def enable_override(
+                        def toggle_range_visibility(
                             _event: Any,
-                            row_state: dict[str, Any] = state,
-                            lower: Any = lower_input,
-                            upper: Any = upper_input,
-                            button: Any = override_button,
-                            label: Any = source_label,
-                            save_draft: Callable[[], None] = persist_draft,
+                            variable_name: str = variable,
+                            button: Any = visibility_button,
                         ) -> None:
-                            row_state["use_default"] = False
-                            lower.enable()
-                            upper.enable()
-                            button.disable()
-                            label.set_text("Site override (draft)")
-                            save_draft()
-
-                        override_button.on_click(enable_override)
-                    else:
-                        reset_label = (
-                            "Use Fluxcore default"
-                            if default is not None
-                            else "Remove site override"
-                        )
-                        reset_button = add_action_button(
-                            "restore" if default is not None else "delete_outline",
-                            reset_label,
-                        )
-
-                        def reset_override(
-                            _event: Any,
-                            row_state: dict[str, Any] = state,
-                            lower: Any = lower_input,
-                            upper: Any = upper_input,
-                            label: Any = source_label,
-                            inherited: dict[str, Any] | None = default,
-                            save_draft: Callable[[], None] = persist_draft,
-                        ) -> None:
-                            row_state["use_default"] = True
-                            if inherited is not None:
-                                lower.set_value(inherited["lower"])
-                                upper.set_value(inherited["upper"])
-                            else:
-                                lower.set_value(None)
-                                upper.set_value(None)
-                            lower.disable()
-                            upper.disable()
-                            label.set_text(
-                                "Fluxcore default (draft)"
-                                if inherited is not None
-                                else "No range check (draft)"
+                            visible = not range_visibility.get(variable_name, True)
+                            range_visibility[variable_name] = visible
+                            button.set_icon(
+                                "visibility" if visible else "visibility_off"
                             )
-                            save_draft()
+                            button.props(
+                                f'aria-label="'
+                                f'{"Hide" if visible else "Show"} range lines"'
+                            )
+                            button.tooltip(
+                                "Hide range lines" if visible else "Show range lines"
+                            )
+                            chart = chart_ref.get(variable_name)
+                            if chart is not None:
+                                start = start_date.value
+                                end = end_date.value
+                                if not start or not end:
+                                    return
+                                data_bounds = chart_data_bounds(
+                                    l2,
+                                    l1,
+                                    [variable_name],
+                                    start,
+                                    end,
+                                    bool(show_flagged.value),
+                                    applied=applied_summary,
+                                )
+                                bounds = graph_range_bounds(
+                                    variable_name,
+                                    applied_ranges,
+                                    range_drafts,
+                                    resolved_config,
+                                    overrides,
+                                )
+                                ui.run_javascript(
+                                    range_visibility_javascript(
+                                        chart.id,
+                                        visible,
+                                        data_bounds,
+                                        bounds,
+                                    )
+                                )
 
-                        reset_button.on_click(reset_override)
+                        visibility_button.on_click(toggle_range_visibility)
+
+                        if state["use_default"]:
+                            override_button = add_action_button(
+                                "edit", "Override for site"
+                            )
+
+                            def enable_override(
+                                _event: Any,
+                                row_state: dict[str, Any] = state,
+                                lower: Any = lower_input,
+                                upper: Any = upper_input,
+                                button: Any = override_button,
+                                label: Any = source_label,
+                                variable_name: str = variable,
+                            ) -> None:
+                                row_state["use_default"] = False
+                                lower.enable()
+                                upper.enable()
+                                button.disable()
+                                label.set_text("Site override (draft)")
+                                range_drafts[variable_name] = {
+                                    "use_default": False,
+                                    "lower": lower.value,
+                                    "upper": upper.value,
+                                    "enabled": enabled_checkbox.value,
+                                }
+                                update_group_caption()
+                                refresh()
+
+                            override_button.on_click(enable_override)
+                        else:
+                            reset_label = (
+                                "Use Fluxcore default"
+                                if default is not None
+                                else "Remove site override"
+                            )
+                            reset_button = add_action_button(
+                                "restore"
+                                if default is not None
+                                else "delete_outline",
+                                reset_label,
+                            )
+
+                            def reset_override(
+                                _event: Any,
+                                row_state: dict[str, Any] = state,
+                                lower: Any = lower_input,
+                                upper: Any = upper_input,
+                                label: Any = source_label,
+                                inherited: dict[str, Any] | None = default,
+                                save_draft: Any = persist_draft,
+                            ) -> None:
+                                row_state["use_default"] = True
+                                if inherited is not None:
+                                    lower.set_value(inherited["lower"])
+                                    upper.set_value(inherited["upper"])
+                                else:
+                                    lower.set_value(None)
+                                    upper.set_value(None)
+                                lower.disable()
+                                upper.disable()
+                                label.set_text(
+                                    "Fluxcore default (draft)"
+                                    if inherited is not None
+                                    else "No range check (draft)"
+                                )
+                                save_draft()
+
+                            reset_button.on_click(reset_override)
 
             def applied_exclusion_help(
                 windows: list[dict[str, Any]],
@@ -1727,6 +2509,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     )
 
         def save_check_draft() -> bool:
+            nonlocal resolved_config, overrides
             try:
                 range_changes = range_draft_changes(range_drafts)
                 if not range_changes and not exclusion_drafts:
@@ -1742,7 +2525,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
             range_drafts.clear()
             exclusion_drafts.clear()
+            resolved_config = provider.resolved_l2_config(site)
+            overrides = provider.load_l2_config(site)
             range_job_status.set_text(f"Draft saved ({revision}).")
+            refresh(rebuild_checks=True)
             return True
 
         def apply_ranges() -> None:
@@ -1816,6 +2602,22 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 )
                 return
 
+            range_bounds = graph_range_bounds(
+                variable,
+                applied_ranges,
+                range_drafts,
+                resolved_config,
+                overrides,
+            )
+            data_bounds = chart_data_bounds(
+                l2,
+                l1,
+                [variable],
+                start,
+                end,
+                bool(show_flagged.value),
+                applied=applied_summary,
+            )
             options = build_chart_options(
                 l2,
                 l1,
@@ -1825,11 +2627,108 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 end,
                 bool(show_flagged.value),
                 applied=applied_summary,
+                range_bounds=range_bounds,
+                range_visible=range_visibility.get(variable, True),
             )
             plot_area.clear()
             with plot_area:
-                ui.echart(dict(options)).classes("w-full h-full").style(
+                chart = ui.echart(dict(options)).classes("w-full h-full").style(
                     "min-height: 0;"
+                )
+                chart_ref[variable] = chart
+                chart_has_range_graphics[variable] = range_bounds is not None
+
+                def handle_range_drag(event: Any) -> None:
+                    payload = event.args
+                    name = payload.get("name")
+                    value = payload.get("value")
+                    dragged_variable = payload.get("variable")
+                    chart_id = payload.get("chart_id")
+                    if (
+                        dragged_variable != variable
+                        or name not in {"lower", "upper"}
+                        or chart_id != chart.id
+                        or chart_ref.get(variable) is not chart
+                    ):
+                        return
+                    try:
+                        new_value = round(float(value), 2)
+                    except (TypeError, ValueError):
+                        return
+                    graph_bounds = graph_range_bounds(
+                        variable,
+                        applied_ranges,
+                        range_drafts,
+                        resolved_config,
+                        overrides,
+                    )
+                    edit_bounds = drag_edit_bounds(
+                        variable,
+                        graph_bounds,
+                        resolved_config,
+                        overrides,
+                        range_drafts,
+                    )
+                    if graph_bounds is None or edit_bounds is None:
+                        return
+                    try:
+                        draft_bounds = dragged_range_draft(
+                            name, new_value, edit_bounds
+                        )
+                    except ValueError:
+                        ui.notify(
+                            "Range lower bound must be less than the upper bound",
+                            type="warning",
+                        )
+                        ui.run_javascript(
+                            range_line_position_javascript(
+                                chart.id,
+                                name,
+                                graph_bounds[name],
+                                graph_bounds,
+                                data_bounds,
+                                range_visibility.get(variable, True),
+                            )
+                        )
+                        return
+                    range_drafts[variable] = {
+                        "use_default": False,
+                        **draft_bounds,
+                        "enabled": range_drafts.get(variable, {}).get(
+                            "enabled", True
+                        ),
+                    }
+                    render_checks([variable])
+                    ui.run_javascript(
+                        range_line_position_javascript(
+                            chart.id,
+                            name,
+                            new_value,
+                            draft_bounds,
+                            data_bounds,
+                            range_visibility.get(variable, True),
+                        )
+                    )
+
+                chart.on(
+                    "range_drag",
+                    handle_range_drag,
+                    args=["name", "value", "variable", "chart_id"],
+                )
+
+            if range_bounds is not None:
+                ui.run_javascript(
+                    range_drag_javascript(
+                        chart.id,
+                        range_bounds,
+                        data_bounds,
+                        range_visibility.get(variable, True),
+                    )
+                )
+            else:
+                ui.run_javascript(
+                    "window.__fluxuiRangeObserver?.disconnect(); "
+                    "window.__fluxuiRangeObserver = undefined;"
                 )
 
             summary_available = (

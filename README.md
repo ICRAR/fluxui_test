@@ -177,13 +177,14 @@ The current viewer provides:
 - a QC-flag summary with the selected range's record count and a breakdown by
   applied check
 - effective L2 checks with read-only fluxcore range defaults, editable
-  site-specific range overrides, and editable date-exclusion windows; each
-  range check and exclusion window can be enabled or disabled independently
+  site-specific range overrides, editable date-exclusion windows, and draggable
+  green range-check bounds that can be toggled on and off; each range check and
+  exclusion window can be enabled or disabled independently
 - draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 
-Other QC editing features, Revert, graph-assisted editing and export remain
-future implementation chunks.
+Other QC editing features, Revert and export remain future implementation
+chunks.
 
 Checks without an enabled setting are enabled by default. Disabling a check
 retains its bounds and comments for later use; it takes effect when the L2
