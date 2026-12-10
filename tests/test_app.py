@@ -269,6 +269,60 @@ class TestOptionalSummaryCapability(unittest.TestCase):
         provider = cast(FluxProvider, UnreadableProvider())
         self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
 
+        class MissingCodeProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise KeyError("range_check")
+
+        provider = cast(FluxProvider, MissingCodeProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+        class MalformedProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise TypeError("summary is not a mapping")
+
+        provider = cast(FluxProvider, MalformedProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_inconsistent_summary_is_treated_as_unavailable(self) -> None:
+        """A check without a recorded code would make build_qc_summary fail."""
+        class MismatchedProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                return {
+                    "dataset_id": "build-1",
+                    "checks": {"Fco2": ["range_check"]},
+                    "flag_codes": {"missing": 1, "corrected": 10},
+                }
+
+        provider = cast(FluxProvider, MismatchedProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_malformed_summary_is_treated_as_unavailable(self) -> None:
+        """Invalid shapes and codes are rejected before the UI consumes them."""
+        class SummaryProvider:
+            def __init__(self, summary: object) -> None:
+                self.summary = summary
+
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                return cast(AppliedQCSummary | None, self.summary)
+
+        for summary in (
+            [],
+            {"dataset_id": "build-1", "checks": {}, "flag_codes": {"corrected": 10}},
+            {
+                "dataset_id": "build-1",
+                "checks": {"Fco2": ["range_check"]},
+                "flag_codes": {"missing": 1, "corrected": 10, "range_check": "2"},
+            },
+            {
+                "dataset_id": "build-1",
+                "checks": {"Fco2": ["missing"]},
+                "flag_codes": {"missing": 1, "corrected": 10},
+            },
+        ):
+            with self.subTest(summary=summary):
+                provider = cast(FluxProvider, SummaryProvider(summary))
+                self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
     def test_supporting_provider_returns_its_summary(self) -> None:
         """Summary metadata only exists once a run has recorded it."""
         provider = FakeProvider()
@@ -327,6 +381,48 @@ class TestCheckSummary(unittest.TestCase):
         )
         self.assertEqual(rows[1]["flagged_pct"], "14.3%")
         self.assertEqual(len({row["id"] for row in rows}), len(rows))
+
+    def test_unexpected_check_code_is_reported_as_unavailable(self) -> None:
+        """A malformed summary must not raise while indexing a missing code."""
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check", "flag_check"]},
+            "flag_codes": {"missing": 1, "corrected": 10, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [
+                ("Total", 5),
+                ("Range check", 1),
+                ("Flag check", "N/A"),
+                ("Missing", 1),
+                ("Other QC flags", 3),
+            ],
+        )
+
+    def test_absent_required_code_does_not_raise(self) -> None:
+        """An absent missing code must not break totals or other counts."""
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"corrected": 10, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [
+                ("Total", 5),
+                ("Range check", 1),
+                ("Other QC flags", 4),
+            ],
+        )
 
     def test_missing_or_mismatched_metadata_shows_only_total(self) -> None:
         """Metadata from another build must not describe the loaded dataset."""

@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import date, datetime
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -495,6 +495,43 @@ def build_chart_options(
     }
 
 
+def _validate_applied_qc_summary(value: object) -> AppliedQCSummary | None:
+    """Return a summary only when its checks and flag codes are consistent."""
+    if not isinstance(value, dict):
+        return None
+    dataset_id = value.get("dataset_id")
+    checks = value.get("checks")
+    flag_codes = value.get("flag_codes")
+    if (
+        not isinstance(dataset_id, str)
+        or not dataset_id
+        or not isinstance(checks, dict)
+        or not isinstance(flag_codes, dict)
+        or any(
+            not isinstance(key, str) or type(code) is not int
+            for key, code in flag_codes.items()
+        )
+        or "missing" not in flag_codes
+        or "corrected" not in flag_codes
+        or 0 in flag_codes.values()
+        or len(flag_codes) != len(set(flag_codes.values()))
+        or any(
+            not isinstance(variable, str)
+            or not isinstance(names, list)
+            or any(
+                not isinstance(name, str)
+                or name not in flag_codes
+                or name in {"missing", "corrected"}
+                for name in names
+            )
+            or len(names) != len(set(names))
+            for variable, names in checks.items()
+        )
+    ):
+        return None
+    return cast(AppliedQCSummary, value)
+
+
 def provider_applied_qc_summary(
     provider: FluxProvider, site: str
 ) -> AppliedQCSummary | None:
@@ -502,11 +539,12 @@ def provider_applied_qc_summary(
     if not isinstance(provider, AppliedQCSummaryProvider):
         return None
     try:
-        return provider.applied_qc_summary(site)
-    except (OSError, ValueError):
+        summary = provider.applied_qc_summary(site)
+    except (OSError, ValueError, TypeError, KeyError):
         # Summary details are optional: malformed or unreadable metadata must
         # not prevent the dataset from loading.
         return None
+    return _validate_applied_qc_summary(summary)
 
 
 def build_qc_summary(
@@ -562,8 +600,13 @@ def build_qc_summary(
 
         codes = applied["flag_codes"]
         checks = applied["checks"].get(name, [])
-        for check in checks:
-            count = int((flags == codes[check]).sum()) if flags is not None else None
+        check_codes = [(check, codes.get(check)) for check in checks]
+        for check, code in check_codes:
+            count = (
+                int((flags == code).sum())
+                if flags is not None and code is not None
+                else None
+            )
             append_row(
                 name,
                 check,
@@ -572,11 +615,15 @@ def build_qc_summary(
                 n_records,
             )
         if flags is not None:
-            missing = int((flags == codes["missing"]).sum())
-            if missing:
-                append_row(name, "missing", "Missing", missing, n_records)
-            attributed_codes = [*GOOD_CODES, codes["missing"]]
-            attributed_codes.extend(codes[check] for check in checks)
+            missing_code = codes.get("missing")
+            if missing_code is not None:
+                missing = int((flags == missing_code).sum())
+                if missing:
+                    append_row(name, "missing", "Missing", missing, n_records)
+            attributed_codes = [*GOOD_CODES]
+            if missing_code is not None:
+                attributed_codes.append(missing_code)
+            attributed_codes.extend(code for _, code in check_codes if code is not None)
             other = int((~np.isin(flags, attributed_codes)).sum())
             if other:
                 append_row(name, "other", "Other QC flags", other, n_records)
