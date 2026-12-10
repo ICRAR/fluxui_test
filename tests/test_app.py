@@ -1,5 +1,7 @@
 """Tests for the viewer's chart options and QC summary."""
 
+import json
+import subprocess
 import unittest
 
 import numpy as np
@@ -8,8 +10,19 @@ import xarray as xr
 from nicegui import ui
 
 from fluxui.app import (
+    RANGE_GREEN,
     ChartOptions,
     build_chart_options,
+    chart_data_bounds,
+    drag_edit_bounds,
+    dragged_range_draft,
+    effective_range_bounds,
+    graph_range_bounds,
+    needs_range_chart_refresh,
+    range_draft_has_bounds,
+    range_drag_javascript,
+    range_line_position_javascript,
+    range_visibility_javascript,
     splitter_toggle_state,
     summary_rows,
     variable_metadata,
@@ -69,13 +82,41 @@ class TestChartAxisLimits(unittest.TestCase):
     def test_limits_without_overlay_use_only_l2(self) -> None:
         # Hidden L1 values must not affect the axis.
         options = self.chart(False, self.l1)
-        self.assert_axis_limits(options, 0.95, 2.05)
+        axis = options["yAxis"]
+        axis_min = axis.get("min")
+        axis_max = axis.get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertAlmostEqual(axis_min, 0.95)
+        self.assertAlmostEqual(axis_max, 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_options_are_accepted_by_nicegui(self) -> None:
         options = self.chart(True, self.l1)
         chart = ui.echart(dict(options))
         self.assertEqual(chart.options, options)
+
+    def test_axis_formatter_preserves_fractional_ticks(self) -> None:
+        options = self.chart(False, self.l1)
+        formatter = options["yAxis"]["axisLabel"][":formatter"]
+        inputs = [1.1, 1.2, 2.0, 0.30000000000000004, -0.126]
+        script = (
+            f"const format = ({formatter}); "
+            f"console.log(JSON.stringify({json.dumps(inputs)}.map(format)));"
+        )
+        result = subprocess.run(
+            ["node", "-e", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+
+        self.assertEqual(
+            json.loads(result.stdout),
+            ["1.1", "1.2", "2", "0.3", "-0.13"],
+        )
 
     def test_no_finite_values_have_no_axis_limits(self) -> None:
         self.l2["Fco2"][:] = np.nan
@@ -106,7 +147,15 @@ class TestChartAxisLimits(unittest.TestCase):
         # Missing and infinite rejected values produce no points or axis changes.
         self.l1["Fco2"][2:4] = np.nan
         options = self.chart(True, self.l1)
-        self.assert_axis_limits(options, 0.95, 2.05)
+        axis = options["yAxis"]
+        axis_min = axis.get("min")
+        axis_max = axis.get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertAlmostEqual(axis_min, 0.95)
+        self.assertAlmostEqual(axis_max, 2.05)
         self.assertEqual(len(options["series"]), 1)
 
     def test_limits_when_only_flagged_values_are_finite(self) -> None:
@@ -150,6 +199,514 @@ class TestChartAxisLimits(unittest.TestCase):
             ],
         )
         self.assert_axis_limits(options, -1055.0, 155.0)
+
+
+class TestRangeCheckGraph(unittest.TestCase):
+    def setUp(self) -> None:
+        time = pd.date_range("2025-01-01", periods=2, freq="30min")
+        self.l2 = xr.Dataset(
+            {
+                "Fco2": ("time", [1.0, 2.0]),
+                "Fco2_QCFlag": ("time", [0, 0]),
+            },
+            coords={"time": time},
+        )
+
+    def test_chart_has_draggable_lower_and_upper_green_lines(self) -> None:
+        options = build_chart_options(
+            self.l2,
+            None,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            range_bounds={"lower": -5.0, "upper": 10.0},
+        )
+
+        graphic = options.get("graphic")
+        self.assertIsNotNone(graphic)
+        assert graphic is not None
+        elements = graphic[0]["elements"]
+        self.assertEqual(
+            [element["id"] for element in elements],
+            ["range-lower", "range-upper"],
+        )
+        self.assertTrue(
+            all(element["draggable"] == "vertical" for element in elements)
+        )
+        self.assertTrue(
+            all(
+                "this.y" in element[":ondrag"]
+                and "this.y" in element[":ondragend"]
+                and "__fluxuiRangeExpand" in element[":ondrag"]
+                and "chart_id: id" in element[":ondragend"]
+                and "this.__fluxuiRangeChartId" in element[":ondrag"]
+                and "this.__fluxuiRangeChartId" in element[":ondragend"]
+                for element in elements
+            )
+        )
+        self.assertTrue(
+            all(
+                element["children"][0]["shape"]["width"] == 1
+                and element["children"][1]["shape"]["x2"] == 1
+                for element in elements
+            )
+        )
+        self.assertTrue(
+            all(
+                element["children"][1]["style"]["stroke"] == RANGE_GREEN
+                for element in elements
+            )
+        )
+        self.assert_axis_limits_include(options, -5.0, 10.0)
+
+    def assert_axis_limits_include(
+        self, options: ChartOptions, lower: float, upper: float
+    ) -> None:
+        axis_min = options["yAxis"].get("min")
+        axis_max = options["yAxis"].get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertLessEqual(axis_min, lower)
+        self.assertGreaterEqual(axis_max, upper)
+
+    def test_drafts_take_precedence_over_resolved_range(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -10.0, "upper": 10.0},
+                        "default_value": {"lower": -5.0, "upper": 5.0},
+                    }
+                }
+            }
+        }
+        self.assertEqual(
+            effective_range_bounds(
+                "Fco2",
+                resolved,
+                {},
+                {
+                    "Fco2": {
+                        "use_default": False,
+                        "lower": -3.004,
+                        "upper": 7.006,
+                    }
+                },
+            ),
+            {"lower": -3.004, "upper": 7.006},
+        )
+        self.assertEqual(
+            effective_range_bounds(
+                "Fco2",
+                resolved,
+                {},
+                {"Fco2": {"use_default": True, "lower": -3, "upper": 7}},
+            ),
+            {"lower": -5.0, "upper": 5.0},
+        )
+
+    def test_resolved_bounds_preserve_sub_cent_precision(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": 1.001, "upper": 1.004},
+                    }
+                }
+            }
+        }
+
+        self.assertEqual(
+            effective_range_bounds("Fco2", resolved, {}, {}),
+            {"lower": 1.001, "upper": 1.004},
+        )
+
+    def test_draft_preserves_untouched_sub_cent_bound(self) -> None:
+        self.assertEqual(
+            effective_range_bounds(
+                "Fco2",
+                {},
+                {},
+                {
+                    "Fco2": {
+                        "use_default": False,
+                        "lower": 1.001,
+                        "upper": 1.01,
+                        "edited_bound": "upper",
+                    }
+                },
+            ),
+            {"lower": 1.001, "upper": 1.01},
+        )
+
+    def test_incomplete_bound_draft_does_not_trigger_chart_update(self) -> None:
+        self.assertFalse(
+            range_draft_has_bounds(
+                {"use_default": False, "lower": -25.0, "upper": None}
+            )
+        )
+        self.assertTrue(
+            range_draft_has_bounds(
+                {"use_default": False, "lower": -25.0, "upper": 30.0}
+            )
+        )
+
+    def test_first_valid_range_requires_chart_graphic_install(self) -> None:
+        self.assertTrue(
+            needs_range_chart_refresh(
+                False, {"lower": -25.0, "upper": 30.0}
+            )
+        )
+        self.assertFalse(
+            needs_range_chart_refresh(
+                True, {"lower": -25.0, "upper": 30.0}
+            )
+        )
+        self.assertFalse(needs_range_chart_refresh(False, None))
+
+    def test_live_axis_expansion_anchors_dragged_line_to_pointer(self) -> None:
+        script = range_drag_javascript(
+            42,
+            {"lower": -25.0, "upper": 50.0},
+            (-10.0, 40.0),
+        )
+
+        harness = f"""
+        global.window = global;
+        const updates = [];
+        const axis = {{min: -25, max: 50}};
+        const chart = {{
+          getOption: () => ({{yAxis: [axis], graphic: [{{elements: []}}]}}),
+          convertToPixel: (_finder, value) =>
+            100 - ((value - axis.min) / (axis.max - axis.min)) * 100,
+          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
+            getRect: () => ({{x: 0, width: 200}})
+          }}}})}}),
+          getZr: () => ({{storage: {{getDisplayList: () => []}}}}),
+          setOption: option => {{
+            if (option.yAxis) {{
+              axis.min = option.yAxis.min;
+              axis.max = option.yAxis.max;
+              updates.push(option.yAxis);
+            }}
+          }},
+          on: () => {{}},
+          isDisposed: () => false,
+          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
+            getRect: () => ({{x: 0, width: 200}})
+          }}}})}})
+        }};
+        const component = {{$el: {{}}, chart}};
+        global.getElement = () => component;
+        global.getHtmlElement = () => ({{}});
+        global.ResizeObserver = class {{ observe() {{}} disconnect() {{}} }};
+        global.requestAnimationFrame = callback => {{ callback(); return 1; }};
+        global.cancelAnimationFrame = () => {{}};
+        global.performance = {{now: () => 1000}};
+        {script}
+        window.__fluxuiRangeExpand(
+          chart, 'upper', {{y: -10}}, 55, -10
+        );
+        console.log(JSON.stringify({{
+          updates: updates,
+          bounds: window.__fluxuiRangeBounds
+        }}));
+        """
+        result = subprocess.run(
+            ["node", "-"],
+            input=harness,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        execution = json.loads(result.stdout)
+
+        self.assertTrue(execution["updates"])
+        self.assertGreater(execution["updates"][-1]["max"], 50)
+        self.assertEqual(execution["updates"][-1]["min"], -25)
+        self.assertGreater(execution["bounds"]["upper"], 50)
+
+        self.assertIn("let anchorY = pointerY", script)
+        self.assertIn("top: anchorY", script)
+        self.assertIn("span * 0.01", script)
+        self.assertIn("lastUpdate < 100", script)
+        self.assertIn("setTimeout", script)
+        self.assertIn("state.direction", script)
+        self.assertIn("attempts > 40", script)
+        self.assertIn("getHtmlElement(id)", script)
+        self.assertIn("installToken", script)
+        self.assertIn(
+            "if (!html || !comp?.chart) {\n"
+            "          setTimeout(install, 50);",
+            script,
+        )
+        self.assertIn("getComponent('grid')", script)
+        self.assertIn("shape: {width: grid.width}", script)
+
+    def test_bound_position_update_does_not_reset_data_zoom(self) -> None:
+        script = range_line_position_javascript(
+            42,
+            "upper",
+            10.0,
+            {"lower": -5.0, "upper": 10.0},
+            (-1.0, 2.0),
+            True,
+        )
+
+        self.assertIn("yAxis:", script)
+        self.assertNotIn("dataZoom", script)
+
+    def test_preinstall_updates_are_pending_for_latest_installer(self) -> None:
+        before_install = range_visibility_javascript(
+            42,
+            False,
+            (-1.0, 2.0),
+            {"lower": -5.0, "upper": 10.0},
+        )
+        installer = range_drag_javascript(
+            42,
+            {"lower": -25.0, "upper": 50.0},
+            (-10.0, 40.0),
+            True,
+        )
+        harness = f"""
+        global.window = global;
+        global.getElement = () => null;
+        {before_install}
+        const chart = {{
+          getOption: () => ({{yAxis: [{{min: -25, max: 50}}]}}),
+          convertToPixel: () => 10,
+          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
+            getRect: () => ({{x: 0, width: 200}})
+          }}}})}}),
+          getZr: () => ({{storage: {{getDisplayList: () => []}}}}),
+          setOption: () => {{}},
+          on: () => {{}},
+          isDisposed: () => false
+        }};
+        const component = {{$el: {{}}, chart}};
+        global.getElement = () => component;
+        global.getHtmlElement = () => ({{}});
+        global.ResizeObserver = class {{ observe() {{}} disconnect() {{}} }};
+        global.requestAnimationFrame = callback => {{ callback(); return 1; }};
+        global.cancelAnimationFrame = () => {{}};
+        global.performance = {{now: () => 1000}};
+        {installer}
+        console.log(JSON.stringify({{
+          visible: window.__fluxuiRangeVisible,
+          bounds: window.__fluxuiRangeBounds,
+          dataBounds: window.__fluxuiRangeDataBounds,
+          pending: window.__fluxuiRangePending[42] || null
+        }}));
+        """
+        result = subprocess.run(
+            ["node", "-"],
+            input=harness,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        state = json.loads(result.stdout)
+
+        self.assertFalse(state["visible"])
+        self.assertEqual(state["bounds"], {"lower": -5.0, "upper": 10.0})
+        self.assertEqual(state["dataBounds"], [-1.0, 2.0])
+        self.assertIsNone(state["pending"])
+
+    def test_hidden_ranges_clear_axis_limits_without_data(self) -> None:
+        visibility_script = range_visibility_javascript(
+            42,
+            False,
+            None,
+            {"lower": -25.0, "upper": 50.0},
+        )
+        position_script = range_line_position_javascript(
+            42,
+            "upper",
+            50.0,
+            {"lower": -25.0, "upper": 50.0},
+            None,
+            False,
+        )
+
+        self.assertIn("min: null, max: null", visibility_script)
+        self.assertIn("yAxis: {min: null, max: null}", position_script)
+
+    def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -40.0, "upper": 40.0},
+                        "default_value": {"lower": -25.0, "upper": 100.0},
+                    }
+                }
+            }
+        }
+        saved_override = {
+            "Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}
+        }
+        applied = {
+            "Fco2": {
+                "lower": -25.0,
+                "upper": 100.0,
+                "source": "default",
+            }
+        }
+
+        self.assertEqual(
+            graph_range_bounds(
+                "Fco2", applied, {}, resolved, saved_override
+            ),
+            {"lower": -25.0, "upper": 100.0},
+        )
+        self.assertEqual(
+            effective_range_bounds("Fco2", resolved, saved_override, {}),
+            {"lower": -40.0, "upper": 40.0},
+        )
+        self.assertEqual(
+            graph_range_bounds(
+                "Fco2",
+                applied,
+                {"Fco2": {"use_default": False, "lower": -30, "upper": 35}},
+                resolved,
+                saved_override,
+            ),
+            {"lower": -30.0, "upper": 35.0},
+        )
+
+    def test_graph_hides_saved_bounds_when_applied_metadata_is_missing(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -40.0, "upper": 40.0},
+                    }
+                }
+            }
+        }
+        overrides = {
+            "Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}
+        }
+
+        self.assertIsNone(
+            graph_range_bounds("Fco2", None, {}, resolved, overrides)
+        )
+        self.assertEqual(
+            graph_range_bounds(
+                "Fco2",
+                None,
+                {"Fco2": {"use_default": False, "lower": -30, "upper": 30}},
+                resolved,
+                overrides,
+            ),
+            {"lower": -30.0, "upper": 30.0},
+        )
+
+    def test_editor_bound_preserves_saved_other_side_for_a_graph_drag(self) -> None:
+        saved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -40.0, "upper": 40.0},
+                        "default_value": {"lower": -25.0, "upper": 100.0},
+                    }
+                }
+            }
+        }
+        overrides = {
+            "Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}
+        }
+
+        self.assertEqual(
+            effective_range_bounds("Fco2", saved, overrides, {}),
+            {"lower": -40.0, "upper": 40.0},
+        )
+        edit_bounds = drag_edit_bounds(
+            "Fco2",
+            {"lower": -25.0, "upper": 100.0},
+            saved,
+            overrides,
+            {},
+        )
+        self.assertIsNotNone(edit_bounds)
+        assert edit_bounds is not None
+        draft = dragged_range_draft("upper", 30.0, edit_bounds)
+        self.assertEqual(draft, {"lower": -40.0, "upper": 30.0})
+
+    def test_drag_uses_applied_bounds_when_configured_range_was_removed(self) -> None:
+        self.assertEqual(
+            drag_edit_bounds(
+                "Fco2",
+                {"lower": -25.0, "upper": 100.0},
+                {},
+                {},
+                {},
+            ),
+            {"lower": -25.0, "upper": 100.0},
+        )
+
+    def test_hidden_range_bounds_exclude_axis_values(self) -> None:
+        self.assertEqual(
+            chart_data_bounds(
+                self.l2,
+                None,
+                ["Fco2"],
+                "2025-01-01",
+                "2025-01-01",
+                False,
+            ),
+            (1.0, 2.0),
+        )
+        options = build_chart_options(
+            self.l2,
+            None,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            range_bounds={"lower": -50.0, "upper": 100.0},
+            range_visible=False,
+        )
+
+        axis = options["yAxis"]
+        axis_min = axis.get("min")
+        axis_max = axis.get("max")
+        self.assertIsNotNone(axis_min)
+        self.assertIsNotNone(axis_max)
+        assert axis_min is not None
+        assert axis_max is not None
+        self.assertAlmostEqual(axis_min, 0.95)
+        self.assertAlmostEqual(axis_max, 2.05)
+
+    def test_visible_range_bounds_are_included_in_axis_values(self) -> None:
+        options = build_chart_options(
+            self.l2,
+            None,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            range_bounds={"lower": -50.0, "upper": 100.0},
+        )
+
+        self.assert_axis_limits_include(options, -50.0, 100.0)
+
+    def test_invalid_or_incomplete_draft_is_not_plotted(self) -> None:
+        for draft in (
+            {"use_default": False, "lower": None, "upper": 5},
+            {"use_default": False, "lower": 5, "upper": 5},
+        ):
+            with self.subTest(draft=draft):
+                self.assertIsNone(
+                    effective_range_bounds("Fco2", {}, {}, {"Fco2": draft})
+                )
 
 
 class TestViewerDateRange(unittest.TestCase):
