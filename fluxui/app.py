@@ -14,7 +14,6 @@ functions or TERN pipeline code directly.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import date, datetime
@@ -27,18 +26,27 @@ from nicegui import ui
 
 from .provider import FluxProvider
 
+FLAG_MEANINGS = {
+    0: "good",
+    1: "missing",
+    2: "range check",
+    6: "exclude dates",
+    9: "flag check",
+    10: "corrected (usable)",
+    23: "dependency check",
+    24: "MAD filter",
+}
 GOOD_CODES = (0, 10)
 SILVER = "#C4BBAF"
 TAUPE = "#A5978B"
 MAUVE_BARK = "#5C4742"
 TERRACOTTA_CLAY = "#8D5B4C"
 ESPRESSO = "#5A2A27"
-EUCALYPTUS = "#7C5151"
-RANGE_GREEN = "#5E8C61"
 
 
 class _XAxisOptions(TypedDict):
     type: Literal["time"]
+    name: str
     axisLabel: dict[str, str]
 
 
@@ -49,7 +57,6 @@ class _YAxisOptions(TypedDict):
     nameLocation: str
     nameGap: int
     axisLine: dict[str, bool]
-    axisLabel: dict[str, str]
     min: NotRequired[float]
     max: NotRequired[float]
 
@@ -80,9 +87,8 @@ class ChartOptions(TypedDict):
     grid: dict[str, int]
     xAxis: _XAxisOptions
     yAxis: _YAxisOptions
-    dataZoom: list[dict[str, Any]]
+    dataZoom: list[dict[str, str | int]]
     series: list[_LineSeries | _ScatterSeries]
-    graphic: NotRequired[list[dict[str, Any]]]
 
 
 def variable_metadata(ds: xr.Dataset) -> dict[str, dict[str, Any]]:
@@ -123,8 +129,8 @@ def update_range_overrides(
                     updated.pop(variable)
             continue
 
-        lower = round(float(bounds["lower"]), 2)
-        upper = round(float(bounds["upper"]), 2)
+        lower = float(bounds["lower"])
+        upper = float(bounds["upper"])
         if not np.isfinite(lower) or not np.isfinite(upper) or lower >= upper:
             raise ValueError(
                 f"{variable}: range bounds must be finite and lower must be "
@@ -267,9 +273,7 @@ def add_help_button(
         ui.label(description).classes("whitespace-pre-line")
         ui.button("Close", on_click=dialog.close)
 
-    button = ui.button(icon="info_outline").props("flat round dense").style(
-        f"color: {TERRACOTTA_CLAY} !important;"
-    )
+    button = ui.button(icon="info_outline").props("flat round dense")
     button.props(f'aria-label="{title} help"')
     button.tooltip(tooltip_text or description)
     button.on_click(dialog.open)
@@ -280,9 +284,7 @@ def add_action_button(icon: str, label: str) -> Any:
     button = (
         ui.button(icon=icon)
         .props("flat round dense")
-        .style(
-            f"justify-self: start; color: {TERRACOTTA_CLAY} !important;"
-        )
+        .style("justify-self: start")
     )
     button.props(f'aria-label="{label}"')
     button.tooltip(label)
@@ -309,10 +311,7 @@ def range_draft_changes(
         upper = draft.get("upper")
         if lower is None or upper is None:
             raise ValueError(f"Enter both range bounds for {variable}")
-        changes[variable] = {
-            "lower": round(float(lower), 2),
-            "upper": round(float(upper), 2),
-        }
+        changes[variable] = {"lower": float(lower), "upper": float(upper)}
     return changes
 
 
@@ -333,225 +332,6 @@ def splitter_toggle_state(
     return 0, [0, limits[1]]
 
 
-def _float_bounds(value: dict[str, Any] | None) -> dict[str, float] | None:
-    """Normalize a range-check mapping to finite float bounds."""
-    if value is None:
-        return None
-    lower = value.get("lower")
-    upper = value.get("upper")
-    if lower is None or upper is None:
-        return None
-    try:
-        lower_f = float(lower)
-        upper_f = float(upper)
-    except (TypeError, ValueError):
-        return None
-    lower_f = round(lower_f, 2)
-    upper_f = round(upper_f, 2)
-    if not np.isfinite(lower_f) or not np.isfinite(upper_f) or lower_f >= upper_f:
-        return None
-    return {"lower": lower_f, "upper": upper_f}
-
-
-def effective_range_bounds(
-    variable: str,
-    resolved_config: dict[str, dict[str, Any]],
-    overrides: dict[str, Any],
-    range_drafts: dict[str, dict[str, Any]],
-) -> dict[str, float] | None:
-    """Return the range check that is currently effective for the variable."""
-    fields = resolved_config.get(variable, {}).get("fields", {})
-    range_info = fields.get("range_check")
-    draft = range_drafts.get(variable)
-    if draft is not None:
-        if draft.get("use_default"):
-            default = range_info.get("default_value") if range_info else None
-            return _float_bounds(default)
-        return _float_bounds(draft)
-    current = range_info["value"] if range_info else None
-    if current is not None:
-        return _float_bounds(current)
-    site_range = (overrides.get(variable) or {}).get("range_check")
-    return _float_bounds(site_range)
-
-
-def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
-    """Build draggable green lower/upper bound lines for the chart."""
-    elements: list[dict[str, Any]] = []
-    for bound_name, label in (("lower", "Lower bound"), ("upper", "Upper bound")):
-        elements.append(
-            {
-                "id": f"range-{bound_name}",
-                "type": "group",
-                "draggable": "vertical",
-                "left": 65,
-                "top": "50%",
-                "bounding": "raw",
-                "cursor": "ns-resize",
-                "z": 5,
-                "tooltip": {"show": True, "formatter": label},
-                "children": [
-                    {
-                        "type": "rect",
-                        "shape": {"x": 0, "y": -6, "width": 10000, "height": 12},
-                        "style": {"fill": "rgba(94, 140, 97, 0.001)"},
-                        "z2": 20,
-                    },
-                    {
-                        "type": "line",
-                        "shape": {"x1": 0, "y1": 0, "x2": 10000, "y2": 0},
-                        "style": {
-                            "stroke": RANGE_GREEN,
-                            "lineWidth": 1.5,
-                            "lineDash": [6, 4],
-                        },
-                        "z2": 20,
-                    },
-                ],
-                ":ondragstart": (
-                    "function () { window.__fluxuiRangeDragging = true; }"
-                ),
-                ":ondrag": (
-                    "function (event) { const chart = window.__fluxuiRangeChart; "
-                    "if (chart) { window.__fluxuiRangeDragValue = Math.round("
-                    "chart.convertFromPixel({yAxisIndex: 0}, event.offsetY) "
-                    "* 100) / 100; } }"
-                ),
-                ":ondragend": (
-                    "function () { const chart = window.__fluxuiRangeChart; "
-                    "if (!chart) return; const value = "
-                    "Math.round(Number(window.__fluxuiRangeDragValue) * 100) / 100; "
-                    f"window.__fluxuiRangeBounds['{bound_name}'] = value; "
-                    "window.__fluxuiRangeDragging = false; "
-                    "const id = window.__fluxuiRangeChartId; "
-                    f"if (id != null) getElement(id).$emit('range_drag', "
-                    f"{{name: '{bound_name}', value: value, variable: "
-                    f"{json.dumps(variable)}}}); }}"
-                ),
-            }
-        )
-    return elements
-
-
-def range_drag_javascript(
-    chart_id: int, bounds: dict[str, float], visible: bool = True
-) -> str:
-    """Position the draggable range lines and keep them aligned on resize."""
-    return f"""
-    (() => {{
-      const id = {chart_id};
-      const lower = {float(bounds["lower"])};
-      const upper = {float(bounds["upper"])};
-      const install = () => {{
-        const comp = getElement(id);
-        if (!comp || !comp.chart) {{ setTimeout(install, 50); return; }}
-        const chart = comp.chart;
-        window.__fluxuiRangeChart = chart;
-        window.__fluxuiRangeChartId = id;
-        window.__fluxuiRangeBounds = {{ lower: lower, upper: upper }};
-        window.__fluxuiRangeVisible = {str(visible).lower()};
-        window.__fluxuiRangeDragging = false;
-        window.__fluxuiRangeGroups = {{}};
-        const syncVisibility = () => {{
-          const zr = chart.getZr();
-          if (!zr) return;
-          const groups = window.__fluxuiRangeGroups;
-          for (const name of ['range-lower', 'range-upper']) {{
-            if (!groups[name]) {{
-              groups[name] = zr.storage.getDisplayList().find(
-                element => element.parent?.id === name
-              )?.parent;
-            }}
-            const group = groups[name];
-            if (group) {{
-              window.__fluxuiRangeVisible ? group.show() : group.hide();
-            }}
-          }}
-        }};
-        const apply = () => {{
-          if (window.__fluxuiRangeDragging) return;
-          if (window.__fluxuiRangeChart !== chart || chart.isDisposed()) return;
-          const bounds = window.__fluxuiRangeBounds;
-          const yLower = chart.convertToPixel({{yAxisIndex: 0}}, bounds.lower);
-          const yUpper = chart.convertToPixel({{yAxisIndex: 0}}, bounds.upper);
-          const zr = chart.getZr();
-          if (!zr) return;
-          const displayList = zr.storage.getDisplayList();
-          const groupY = name => displayList.find(
-            element => element.parent?.id === name
-          )?.parent?.y;
-          if (
-            Math.abs(groupY('range-lower') - yLower) < 0.01
-            && Math.abs(groupY('range-upper') - yUpper) < 0.01
-          ) return;
-          chart.setOption({{
-            graphic: [{{
-              elements: [
-                {{
-                  id: 'range-lower',
-                  top: yLower,
-                  invisible: !window.__fluxuiRangeVisible
-                }},
-                {{
-                  id: 'range-upper',
-                  top: yUpper,
-                  invisible: !window.__fluxuiRangeVisible
-                }}
-              ]
-            }}]
-          }});
-          syncVisibility();
-        }};
-        chart.on('finished', () => {{
-          apply();
-          syncVisibility();
-        }});
-        apply();
-        syncVisibility();
-        window.__fluxuiRangeObserver?.disconnect();
-        window.__fluxuiRangeObserver = new ResizeObserver(apply);
-        window.__fluxuiRangeObserver.observe(comp.$el);
-      }};
-      install();
-    }})();
-    """
-
-
-def range_line_position_javascript(
-    chart_id: int, bound_name: str, value: float
-) -> str:
-    """Place one range line without rebuilding the chart series."""
-    if bound_name not in {"lower", "upper"}:
-        raise ValueError(f"Unsupported range bound: {bound_name}")
-    return f"""
-    (() => {{
-      const comp = getElement({chart_id});
-      const chart = comp?.chart;
-      if (!chart || window.__fluxuiRangeChart !== chart) return;
-      const value = {float(value)};
-      window.__fluxuiRangeBounds['{bound_name}'] = value;
-      const y = chart.convertToPixel({{yAxisIndex: 0}}, value);
-      chart.setOption({{
-        graphic: [{{elements: [{{id: 'range-{bound_name}', top: y}}]}}]
-      }});
-    }})();
-    """
-
-
-def range_visibility_javascript(chart_id: int, visible: bool) -> str:
-    """Show or hide both range lines without changing the plotted data."""
-    return f"""
-    (() => {{
-      const chart = getElement({chart_id})?.chart;
-      if (!chart || window.__fluxuiRangeChart !== chart) return;
-      window.__fluxuiRangeVisible = {str(visible).lower()};
-      for (const group of Object.values(window.__fluxuiRangeGroups || {{}})) {{
-        window.__fluxuiRangeVisible ? group.show() : group.hide();
-      }}
-    }})();
-    """
-
-
 def build_chart_options(
     l2: xr.Dataset,
     l1: xr.Dataset | None,
@@ -560,7 +340,6 @@ def build_chart_options(
     start: str,
     end: str,
     show_flagged: bool,
-    range_bounds: dict[str, float] | None = None,
 ) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
     l2_sub = _select_date_range(l2, start, end)
@@ -634,13 +413,6 @@ def build_chart_options(
                         }
                     )
 
-    if range_bounds is not None:
-        lower = float(range_bounds["lower"])
-        upper = float(range_bounds["upper"])
-        if np.isfinite(lower) and np.isfinite(upper):
-            finite_min.append(lower)
-            finite_max.append(upper)
-
     y_axis: _YAxisOptions = {
         "type": "value",
         "name": "Value",
@@ -648,9 +420,6 @@ def build_chart_options(
         "nameLocation": "middle",
         "nameGap": 42,
         "axisLine": {"show": True},
-        "axisLabel": {
-            ":formatter": "value => Math.round(Number(value)).toString()",
-        },
     }
     if finite_min and finite_max:
         data_min = min(finite_min)
@@ -661,18 +430,19 @@ def build_chart_options(
         y_axis["min"] = data_min - padding
         y_axis["max"] = data_max + padding
 
-    options: ChartOptions = {
+    return {
         "animation": False,
         "tooltip": {"trigger": "axis", "axisPointer": {"type": "cross"}},
         "legend": {"type": "scroll", "data": legend, "top": 0},
         "grid": {
             "left": 65,
-            "right": 75,
+            "right": 30,
             "top": 55,
             "bottom": 85,
         },
         "xAxis": {
             "type": "time",
+            "name": "Time",
             "axisLabel": {"formatter": "{yyyy}-{MM}-{dd}"},
         },
         "yAxis": y_axis,
@@ -688,25 +458,10 @@ def build_chart_options(
                 "start": 0,
                 "end": 100,
                 "filterMode": "none",
-                "backgroundColor": SILVER,
-                "borderColor": TAUPE,
-                "fillerColor": "rgba(141, 91, 76, 0.22)",
-                "handleStyle": {
-                    "color": TERRACOTTA_CLAY,
-                    "borderColor": ESPRESSO,
-                },
-                "moveHandleStyle": {"color": TERRACOTTA_CLAY},
-                "selectedDataBackground": {
-                    "lineStyle": {"color": TERRACOTTA_CLAY},
-                    "areaStyle": {"color": "rgba(141, 91, 76, 0.14)"},
-                },
             },
         ],
         "series": series,
     }
-    if range_bounds is not None and names:
-        options["graphic"] = [{"elements": _range_graphic_elements(names[0])}]
-    return options
 
 
 def summary_rows(
@@ -845,121 +600,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
               .q-checkbox__inner--indet {
                 color: #8D5B4C;
               }
-              input[type="date"]::-webkit-calendar-picker-indicator,
-              input[type="datetime-local"]::-webkit-calendar-picker-indicator {
-                filter: invert(39%) sepia(15%) saturate(1166%)
-                  hue-rotate(328deg) brightness(91%) contrast(87%);
-                cursor: pointer;
-              }
               .q-table thead th {
                 color: #5C4742;
                 background: #C4BBAF !important;
-              }
-              .qc-summary-table .q-table th,
-              .qc-summary-table .q-table td {
-                padding: 3px 4px;
-                font-size: 11px;
-              }
-              .qc-summary-table .q-table th:nth-child(1),
-              .qc-summary-table .q-table td:nth-child(1) {
-                width: 34%;
-              }
-              .qc-summary-table .q-table th,
-              .qc-summary-table .q-table td:not(:first-child) {
-                text-align: left;
-                white-space: nowrap;
-              }
-              .qc-summary-table .q-table td:first-child {
-                text-align: left !important;
-              }
-              .qc-summary-table .q-table th:first-child {
-                text-align: left !important;
-              }
-              .compact-check-group {
-                overflow: visible;
-                position: relative;
-                z-index: 0;
-                isolation: isolate;
-              }
-              .compact-check-group
-                > .q-expansion-item__container
-                > .q-item {
-                min-height: 36px;
-                padding: 2px 12px;
-                position: relative;
-                background: color-mix(in srgb, #A5978B 43%, white);
-                color: #5C4742;
-              }
-              .compact-check-group .q-item__label {
-                max-width: 170px;
-                overflow: hidden;
-                white-space: nowrap;
-                text-overflow: ellipsis;
-              }
-              .compact-check-group .q-item__label--caption {
-                position: absolute;
-                left: 228px;
-                top: 50%;
-                transform: translateY(-50%);
-                max-width: none;
-                overflow: visible;
-                color: #5C4742;
-                font-size: 12px;
-                font-weight: 500;
-                line-height: 20px;
-              }
-              .compact-check-group .q-field--dense .q-field__control,
-              .compact-check-group .q-field--dense .q-field__marginal {
-                height: 34px;
-                min-height: 34px;
-              }
-              .compact-check-group .q-card {
-                box-shadow: none;
-                border: 0 !important;
-                border-radius: 0 !important;
-                width: calc(100% - 2px);
-                margin: 0 1px;
-                box-sizing: border-box;
-                background: color-mix(in srgb, #C4BBAF 42%, white) !important;
-                margin-left: 1px !important;
-                margin-right: 1px !important;
-              }
-              .compact-check-group .q-card:nth-of-type(even) {
-                background: color-mix(in srgb, #A5978B 14%, white) !important;
-              }
-              .compact-check-group .q-btn--round.q-btn--dense {
-                width: 28px;
-                min-width: 28px;
-                height: 28px;
-                min-height: 28px;
-                padding: 0;
-              }
-              .compact-check-group .q-expansion-item__content {
-                padding-top: 0 !important;
-              }
-              .compact-check-group .nicegui-expansion-content {
-                padding: 0 !important;
-                gap: 0 !important;
-              }
-              .compact-check-group .q-item__section--side:last-child {
-                order: -1;
-                padding-left: 0;
-                padding-right: 8px;
-                width: 32px;
-                min-width: 32px;
-              }
-              .compact-check-group .q-card > .row:first-child {
-                padding-left: 32px;
-              }
-              .compact-check-group .q-card > div:first-child {
-                padding-left: 32px;
-                min-width: 0;
-                overflow: hidden;
-                white-space: nowrap;
-                text-overflow: ellipsis;
-              }
-              .compact-check-group .config-input .q-field__label {
-                padding-bottom: 3px;
               }
             </style>
             """
@@ -976,16 +619,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     f"{level} · {l2.sizes['time']} records · "
                     f"{min_date} → {max_date} · {time_step}-minute timestep"
                 ).classes("text-sm text-white opacity-70")
-            with ui.row().classes("items-center gap-3"):
-                range_job_status = ui.label().classes(
-                    "text-sm text-white opacity-80"
-                )
-                apply_ranges_button = ui.button("Save & Run").classes(
-                    "fluxui-primary-button"
-                ).style(
-                    f"background: {TERRACOTTA_CLAY} !important; "
-                    "color: #ffffff !important;"
-                )
+            ui.label("NiceGUI + ECharts demo").classes(
+                "text-sm text-white opacity-70"
+            )
 
         # reverse=True makes the value control workspace.after (Config), so
         # zero hides Config and expands the graph rather than the other way around.
@@ -1009,13 +645,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 with controls_pane:
                     with ui.row().classes(
                         "w-full items-center justify-between p-3 border-b"
-                    ).style(f"background: {EUCALYPTUS}; color: #ffffff;"):
+                    ):
                         ui.label("Controls").classes("text-lg font-semibold")
                         controls_close_button = ui.button(icon="chevron_left").props(
                             "flat dense round"
-                        ).style("color: #ffffff !important;").tooltip(
-                            "Close controls"
-                        )
+                        ).style(
+                            f"color: {TERRACOTTA_CLAY} !important;"
+                        ).tooltip("Close controls")
                     with ui.column().classes(
                         "w-full flex-1 gap-3 overflow-y-auto py-3 pl-3 pr-4"
                     ).style("overflow-x: auto; min-width: 260px;"):
@@ -1030,25 +666,27 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 label="Start", value=default_start
                             ) as start_date:
                                 with start_date.add_slot("append"):
-                                    ui.icon("event").classes(
-                                        "cursor-pointer"
-                                    ).style(
-                                        f"color: {TERRACOTTA_CLAY};"
-                                    ).on("click", lambda: start_menu.open())
+                                    ui.icon("event").classes("cursor-pointer").on(
+                                        "click", lambda: start_menu.open()
+                                    )
                                 with ui.menu() as start_menu:
                                     ui.date().bind_value(start_date)
                             with ui.input(label="End", value=max_date) as end_date:
                                 with end_date.add_slot("append"):
-                                    ui.icon("event").classes(
-                                        "cursor-pointer"
-                                    ).style(
-                                        f"color: {TERRACOTTA_CLAY};"
-                                    ).on("click", lambda: end_menu.open())
+                                    ui.icon("event").classes("cursor-pointer").on(
+                                        "click", lambda: end_menu.open()
+                                    )
                                 with ui.menu() as end_menu:
                                     ui.date().bind_value(end_date)
                         show_flagged = ui.checkbox(
                             "Show QC-flagged values from L1", value=False
                         ).classes("text-sm")
+                        update_button = ui.button("Update plot").classes(
+                            "w-full fluxui-primary-button"
+                        ).style(
+                            f"background: {TERRACOTTA_CLAY} !important; "
+                            "color: #ffffff !important;"
+                        )
 
                         ui.separator()
                         ui.label("QC summary for the selected range").classes(
@@ -1079,12 +717,15 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             ],
                             rows=[],
                             row_key="variable",
-                        ).props(
-                            'table-header-class="bg-grey-2 text-grey-8" '
-                            "dense flat"
-                        ).classes("w-full text-xs qc-summary-table").style(
-                            "max-width: 100%;"
-                        )
+                        ).classes("w-full text-xs")
+
+                        ui.label(
+                            "Flag codes: "
+                            + ", ".join(
+                                f"{code}={label}"
+                                for code, label in FLAG_MEANINGS.items()
+                            )
+                        ).classes("text-xs text-gray-500")
 
             with main_workspace.after:
                 with ui.column().classes(
@@ -1092,11 +733,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 ):
                     plot_area = ui.column().classes(
                         "w-full flex-1 min-h-0 overflow-hidden"
-                    )
-                    ui.label("Time").classes(
-                        "absolute z-10 text-xs text-gray-700"
-                    ).style(
-                        "right: 17px; bottom: 60px;"
                     )
                     controls_edge_tab = ui.button("Controls").props(
                         "dense flat unelevated no-caps"
@@ -1116,15 +752,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"border-color: {MAUVE_BARK};"
                     )
 
-                    ui.icon("info_outline").classes(
-                        "absolute z-10 top-2 left-3 cursor-help"
-                    ).style(f"color: {TERRACOTTA_CLAY};").tooltip(
+                    ui.label(
                         "Line series show L2 values (QC-flagged records are masked "
                         "to NaN). Red points, when enabled, show the pre-QC L1 "
-                        "values that L2 rejected. Green dashed lines show the "
-                        "range-check lower and upper bounds; drag them to adjust "
-                        "the rule."
-                    )
+                        "values that L2 rejected."
+                    ).classes("text-xs text-gray-500")
 
         with workspace.after:
             with ui.column().classes("w-full h-full gap-0 border-t-2").style(
@@ -1132,22 +764,41 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 f"background: linear-gradient(180deg, #ffffff 0%, {SILVER} 180%);"
             ):
                 with ui.row().classes(
-                    "w-full items-center justify-between gap-2 p-2"
-                ).style(f"background: {EUCALYPTUS}; color: #ffffff;"):
+                    "w-full items-center justify-between gap-2 p-2 border-b"
+                ):
                     with ui.row().classes("items-center gap-2"):
                         ui.label("Config").classes("text-lg font-semibold")
+                        ui.label(
+                            "Settings marked as different need Save & Apply "
+                            "to rebuild the loaded dataset."
+                        ).classes("text-xs text-gray-500")
                     range_collapse_button = ui.button(icon="expand_more").props(
                         "flat dense round"
-                    ).style("color: #ffffff !important;").tooltip(
+                    ).style(f"color: {TERRACOTTA_CLAY} !important;").tooltip(
                         "Collapse config pane"
                     )
                 applied_status = ui.label().classes(
-                    "text-sm text-gray-500 px-2"
+                    "text-sm text-gray-500 px-2 pt-2"
                 )
                 checks_editor = ui.column().classes(
-                    "w-full flex-1 min-h-0 overflow-x-auto overflow-y-hidden "
-                    "gap-0 isolate"
+                    "w-full flex-1 gap-2 overflow-auto p-2"
                 ).style("min-height: 0;")
+                with ui.row().classes(
+                    "w-full items-center gap-2 border-t p-2"
+                ):
+                    save_ranges_button = ui.button("Save draft").props(
+                        "outline"
+                    ).style(
+                        f"color: {TERRACOTTA_CLAY} !important; "
+                        f"border-color: {TERRACOTTA_CLAY};"
+                    )
+                    apply_ranges_button = ui.button("Save & apply").classes(
+                        "fluxui-primary-button"
+                    ).style(
+                        f"background: {TERRACOTTA_CLAY} !important; "
+                        "color: #ffffff !important;"
+                    )
+                    range_job_status = ui.label().classes("text-sm")
 
         def toggle_left_pane() -> None:
             next_value, next_limits = splitter_toggle_state(
@@ -1190,12 +841,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         applied_exclusions = provider.applied_exclude_dates(site)
         range_drafts: dict[str, dict[str, Any]] = {}
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
-        range_visibility: dict[str, bool] = {}
-        chart_ref: dict[str, Any] = {}
-        overrides = provider.load_l2_config(site)
 
         def render_checks(selected: str | list[str] | None) -> None:
-            nonlocal overrides
             checks_editor.clear()
             if applied_ranges is None or applied_exclusions is None:
                 applied_status.set_text(
@@ -1209,8 +856,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             overrides = provider.load_l2_config(site)
             variables = selected_check_variables(selected)
             grid_style = (
-                "min-width: max(100%, 1080px); display: grid; "
-                "grid-template-columns: 207px minmax(36rem, 1fr) 160px 100px; "
+                "min-width: 1080px; display: grid; "
+                "grid-template-columns: minmax(8rem, 1fr) "
+                "minmax(36rem, 3fr) minmax(7rem, 0.9fr) "
+                "minmax(12rem, 1.3fr); "
                 "align-items: center; column-gap: 8px;"
             )
 
@@ -1262,14 +911,20 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 range_info = fields.get("range_check")
                 current = range_info["value"] if range_info else None
                 default = range_info.get("default_value") if range_info else None
+                site_range = (overrides.get(variable) or {}).get("range_check")
                 applied = (applied_ranges or {}).get(variable)
 
-                bounds = effective_range_bounds(
-                    variable, resolved_config, overrides, range_drafts
-                )
                 draft = range_drafts.get(variable)
                 if draft is not None:
                     use_default = draft["use_default"]
+                    initial = (
+                        default
+                        if use_default
+                        else {
+                            "lower": draft.get("lower"),
+                            "upper": draft.get("upper"),
+                        }
+                    )
                     source = (
                         "default"
                         if use_default and default is not None
@@ -1278,12 +933,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         else "site"
                     )
                 elif current is None:
-                    source = "site" if bounds is not None else "none"
+                    initial = site_range
+                    source = "site" if initial else "none"
                     use_default = source != "site"
                 else:
+                    initial = current
                     source = range_info["source"]
                     use_default = source != "site"
-                initial = bounds
 
                 if draft is not None:
                     source_label_text = (
@@ -1322,10 +978,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"[{applied['lower']}, {applied['upper']}] "
                         f"({applied['source']})."
                     )
-                with ui.card().classes("w-full px-2 py-1").style(
-                    f"{grid_style} min-width: 0; width: 100%; "
-                    "padding-left: 12px;"
-                ):
+                with ui.card().classes("w-full p-2").style(grid_style):
                     with ui.row().classes("items-center no-wrap gap-1"):
                         ui.label("Range check").classes("text-sm whitespace-nowrap")
                         add_help_button(
@@ -1338,11 +991,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         lower_input = ui.number(
                             label="Lower",
                             value=initial.get("lower") if initial else None,
-                        ).props("dense step=0.01").classes("flex-1 config-input")
+                        ).props("dense").classes("flex-1")
                         upper_input = ui.number(
                             label="Upper",
                             value=initial.get("upper") if initial else None,
-                        ).props("dense step=0.01").classes("flex-1 config-input")
+                        ).props("dense").classes("flex-1")
                     if source != "site":
                         lower_input.disable()
                         upper_input.disable()
@@ -1356,23 +1009,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         variable_name: str = variable,
                         row_state: dict[str, Any] = state,
                     ) -> None:
-                        lower = row_state["lower"].value
-                        upper = row_state["upper"].value
-                        if lower is not None:
-                            lower = round(float(lower), 2)
-                            if row_state["lower"].value != lower:
-                                row_state["lower"].set_value(lower)
-                        if upper is not None:
-                            upper = round(float(upper), 2)
-                            if row_state["upper"].value != upper:
-                                row_state["upper"].set_value(upper)
                         range_drafts[variable_name] = {
                             "use_default": row_state["use_default"],
-                            "lower": lower,
-                            "upper": upper,
+                            "lower": row_state["lower"].value,
+                            "upper": row_state["upper"].value,
                         }
                         update_group_caption()
-                        refresh()
 
                     def persist_input_change(
                         _event: Any,
@@ -1383,109 +1025,70 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     lower_input.on_value_change(persist_input_change)
                     upper_input.on_value_change(persist_input_change)
 
-                    with ui.row().classes("items-center no-wrap gap-1"):
-                        lines_visible = range_visibility.get(variable, True)
-                        visibility_button = add_action_button(
-                            "visibility" if lines_visible else "visibility_off",
-                            (
-                                "Hide range lines"
-                                if lines_visible
-                                else "Show range lines"
-                            ),
+                    if state["use_default"]:
+                        override_button = add_action_button(
+                            "edit", "Override for site"
                         )
 
-                        def toggle_range_visibility(
+                        def enable_override(
                             _event: Any,
+                            row_state: dict[str, Any] = state,
+                            lower: Any = lower_input,
+                            upper: Any = upper_input,
+                            button: Any = override_button,
+                            label: Any = source_label,
                             variable_name: str = variable,
-                            button: Any = visibility_button,
                         ) -> None:
-                            visible = not range_visibility.get(variable_name, True)
-                            range_visibility[variable_name] = visible
-                            button.set_icon(
-                                "visibility" if visible else "visibility_off"
-                            )
-                            button.props(
-                                f'aria-label="'
-                                f'{"Hide" if visible else "Show"} range lines"'
-                            )
-                            button.tooltip(
-                                "Hide range lines" if visible else "Show range lines"
-                            )
-                            chart = chart_ref.get(variable_name)
-                            if chart is not None:
-                                ui.run_javascript(
-                                    range_visibility_javascript(chart.id, visible)
-                                )
+                            row_state["use_default"] = False
+                            lower.enable()
+                            upper.enable()
+                            button.disable()
+                            label.set_text("Site override (draft)")
+                            range_drafts[variable_name] = {
+                                "use_default": False,
+                                "lower": lower.value,
+                                "upper": upper.value,
+                            }
+                            update_group_caption()
 
-                        visibility_button.on_click(toggle_range_visibility)
+                        override_button.on_click(enable_override)
+                    else:
+                        reset_label = (
+                            "Use Fluxcore default"
+                            if default is not None
+                            else "Remove site override"
+                        )
+                        reset_button = add_action_button(
+                            "restore" if default is not None else "delete_outline",
+                            reset_label,
+                        )
 
-                        if state["use_default"]:
-                            override_button = add_action_button(
-                                "edit", "Override for site"
+                        def reset_override(
+                            _event: Any,
+                            row_state: dict[str, Any] = state,
+                            lower: Any = lower_input,
+                            upper: Any = upper_input,
+                            label: Any = source_label,
+                            inherited: dict[str, Any] | None = default,
+                            save_draft: Any = persist_draft,
+                        ) -> None:
+                            row_state["use_default"] = True
+                            if inherited is not None:
+                                lower.set_value(inherited["lower"])
+                                upper.set_value(inherited["upper"])
+                            else:
+                                lower.set_value(None)
+                                upper.set_value(None)
+                            lower.disable()
+                            upper.disable()
+                            label.set_text(
+                                "Fluxcore default (draft)"
+                                if inherited is not None
+                                else "No range check (draft)"
                             )
+                            save_draft()
 
-                            def enable_override(
-                                _event: Any,
-                                row_state: dict[str, Any] = state,
-                                lower: Any = lower_input,
-                                upper: Any = upper_input,
-                                button: Any = override_button,
-                                label: Any = source_label,
-                                variable_name: str = variable,
-                            ) -> None:
-                                row_state["use_default"] = False
-                                lower.enable()
-                                upper.enable()
-                                button.disable()
-                                label.set_text("Site override (draft)")
-                                range_drafts[variable_name] = {
-                                    "use_default": False,
-                                    "lower": lower.value,
-                                    "upper": upper.value,
-                                }
-                                update_group_caption()
-                                refresh()
-
-                            override_button.on_click(enable_override)
-                        else:
-                            reset_label = (
-                                "Use Fluxcore default"
-                                if default is not None
-                                else "Remove site override"
-                            )
-                            reset_button = add_action_button(
-                                "restore"
-                                if default is not None
-                                else "delete_outline",
-                                reset_label,
-                            )
-
-                            def reset_override(
-                                _event: Any,
-                                row_state: dict[str, Any] = state,
-                                lower: Any = lower_input,
-                                upper: Any = upper_input,
-                                label: Any = source_label,
-                                inherited: dict[str, Any] | None = default,
-                                save_draft: Any = persist_draft,
-                            ) -> None:
-                                row_state["use_default"] = True
-                                if inherited is not None:
-                                    lower.set_value(inherited["lower"])
-                                    upper.set_value(inherited["upper"])
-                                else:
-                                    lower.set_value(None)
-                                    upper.set_value(None)
-                                lower.disable()
-                                upper.disable()
-                                label.set_text(
-                                    "Fluxcore default (draft)"
-                                    if inherited is not None
-                                    else "No range check (draft)"
-                                )
-                                save_draft()
-
-                            reset_button.on_click(reset_override)
+                        reset_button.on_click(reset_override)
 
             def applied_exclusion_help(
                 windows: list[dict[str, Any]],
@@ -1566,10 +1169,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     render_checks(var_select.value or [])
 
                 if not initial_windows:
-                    with ui.card().classes("w-full px-2 py-1").style(
-                        f"{grid_style} min-width: 0; width: 100%; "
-                        "padding-left: 12px;"
-                    ):
+                    with ui.card().classes("w-full p-2").style(grid_style):
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -1592,10 +1192,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     return
 
                 for window_index, window in enumerate(initial_windows):
-                    with ui.card().classes("w-full px-2 py-1").style(
-                        f"{grid_style} min-width: 0; width: 100%; "
-                        "padding-left: 12px;"
-                    ):
+                    with ui.card().classes("w-full p-2").style(grid_style):
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -1616,7 +1213,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     window.get("start")
                                 ),
                             ).props("type=datetime-local step=any dense").classes(
-                                "flex-1 config-input"
+                                "flex-1"
                             ).style("min-width: 11rem")
                             end_input = ui.input(
                                 "End",
@@ -1624,12 +1221,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     window.get("end")
                                 ),
                             ).props("type=datetime-local step=any dense").classes(
-                                "flex-1 config-input"
+                                "flex-1"
                             ).style("min-width: 11rem")
                             comment_input = ui.input(
                                 "Reason",
                                 value=str(window.get("comment") or ""),
-                            ).props("dense").classes("flex-1 config-input").style(
+                            ).props("dense").classes("flex-1").style(
                                 "min-width: 9rem"
                             )
                         ui.label(source_text).classes("text-sm whitespace-nowrap")
@@ -1682,120 +1279,101 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         "text-sm text-gray-500"
                     )
                 else:
-                    table_frame = ui.column().classes(
-                        "w-full flex-1 min-h-0 gap-0 overflow-visible"
-                    ).style("min-width: max(100%, 1080px);")
-                    with table_frame:
-                        with ui.row().classes(
-                            "w-full items-center shrink-0"
-                        ).style(
-                            f"{grid_style} min-height: 34px; padding-left: 12px; "
-                            "background: color-mix(in srgb, #A5978B 72%, white); "
-                            f"border-bottom: 1px solid {MAUVE_BARK}; "
-                            f"color: {MAUVE_BARK};"
-                        ):
-                            ui.label("Type").classes("text-xs font-semibold")
-                            ui.label("Settings").classes("text-xs font-semibold")
-                            ui.label("Source").classes("text-xs font-semibold")
-                            ui.label("Action").classes("text-xs font-semibold")
+                    with ui.card().classes("w-full p-2").style(grid_style):
+                        ui.label("Type").classes(
+                            "text-xs font-semibold text-gray-500"
+                        )
+                        ui.label("Settings").classes(
+                            "text-xs font-semibold text-gray-500"
+                        )
+                        ui.label("Source").classes(
+                            "text-xs font-semibold text-gray-500"
+                        )
+                        ui.label("Action").classes(
+                            "text-xs font-semibold text-gray-500"
+                        )
 
-                        checks_scroll = ui.column().classes(
-                            "w-full flex-1 min-h-0 gap-0 overflow-y-auto "
-                            "overflow-x-hidden"
-                        ).style("min-width: max(100%, 1080px);")
-                        with checks_scroll:
-                            for variable in variables:
-                                fields = resolved_config.get(variable, {}).get(
-                                    "fields", {}
-                                )
-                                range_info = fields.get("range_check")
-                                current = range_info["value"] if range_info else None
-                                site_range = (overrides.get(variable) or {}).get(
-                                    "range_check"
-                                )
-                                applied_range = (applied_ranges or {}).get(variable)
-                                has_range = not (
-                                    current is None
-                                    and site_range is None
-                                    and applied_range is None
-                                )
-                                saved_windows = (overrides.get(variable) or {}).get(
-                                    "exclude_dates", []
-                                ) or []
-                                draft_windows = exclusion_drafts.get(variable)
-                                initial_windows = (
-                                    draft_windows
-                                    if draft_windows is not None
-                                    else [dict(window) for window in saved_windows]
-                                )
-                                applied_windows = (applied_exclusions or {}).get(
-                                    variable, []
-                                )
-                                source_text = (
-                                    "Site override (draft)"
-                                    if draft_windows is not None
-                                    else "Site override"
-                                    if saved_windows
-                                    else "No site override"
-                                )
-                                caption_parts = []
-                                if has_range:
-                                    caption_parts.append("Range check")
-                                if initial_windows:
-                                    count = len(initial_windows)
-                                    caption_parts.append(
-                                        f"{count} date exclusion window"
-                                        + ("" if count == 1 else "s")
-                                    )
-                                elif has_range:
-                                    caption_parts.append("No date exclusions")
-                                else:
-                                    caption_parts.append("No checks configured")
+                    for variable in variables:
+                        fields = resolved_config.get(variable, {}).get("fields", {})
+                        range_info = fields.get("range_check")
+                        current = range_info["value"] if range_info else None
+                        site_range = (overrides.get(variable) or {}).get(
+                            "range_check"
+                        )
+                        applied_range = (applied_ranges or {}).get(variable)
+                        has_range = not (
+                            current is None
+                            and site_range is None
+                            and applied_range is None
+                        )
+                        saved_windows = (overrides.get(variable) or {}).get(
+                            "exclude_dates", []
+                        ) or []
+                        draft_windows = exclusion_drafts.get(variable)
+                        initial_windows = (
+                            draft_windows
+                            if draft_windows is not None
+                            else [dict(window) for window in saved_windows]
+                        )
+                        applied_windows = (applied_exclusions or {}).get(
+                            variable, []
+                        )
+                        source_text = (
+                            "Site override (draft)"
+                            if draft_windows is not None
+                            else "Site override"
+                            if saved_windows
+                            else "No site override"
+                        )
+                        caption_parts = []
+                        if has_range:
+                            caption_parts.append("Range check")
+                        if initial_windows:
+                            count = len(initial_windows)
+                            caption_parts.append(
+                                f"{count} date exclusion window"
+                                + ("" if count == 1 else "s")
+                            )
+                        elif has_range:
+                            caption_parts.append("No date exclusions")
+                        else:
+                            caption_parts.append("No checks configured")
 
-                                base_caption = " · ".join(caption_parts)
-                                indicator_state: dict[str, Any] = {
-                                    "variable": variable,
-                                    "base_caption": base_caption,
-                                    "expansion": None,
-                                }
+                        base_caption = " · ".join(caption_parts)
+                        indicator_state: dict[str, Any] = {
+                            "variable": variable,
+                            "base_caption": base_caption,
+                            "expansion": None,
+                        }
 
-                                def update_group_caption(
-                                    state: dict[str, Any] = indicator_state,
-                                ) -> None:
-                                    caption = state["base_caption"]
-                                    if variable_settings_differ(state["variable"]):
-                                        caption += " · Differs from dataset"
-                                    expansion = state["expansion"]
-                                    if expansion is not None:
-                                        expansion.props(f'caption="{caption}"')
+                        def update_group_caption(
+                            state: dict[str, Any] = indicator_state,
+                        ) -> None:
+                            caption = state["base_caption"]
+                            if variable_settings_differ(state["variable"]):
+                                caption += " · Differs from dataset"
+                            expansion = state["expansion"]
+                            if expansion is not None:
+                                expansion.props(f'caption="{caption}"')
 
-                                if variable_settings_differ(variable):
-                                    base_caption += " · Differs from dataset"
-                                expansion = ui.expansion(
-                                    variable,
-                                    caption=base_caption,
-                                    value=True,
-                                ).classes(
-                                    "w-full compact-check-group relative"
-                                ).style(
-                                    "min-width: max(100%, 1080px); "
-                                    f"background: color-mix(in srgb, {SILVER} "
-                                    "18%, white); "
-                                    "border: 0; border-radius: 0;"
-                                )
-                                indicator_state["expansion"] = expansion
-                                with expansion:
-                                    if has_range:
-                                        render_range_row(
-                                            variable, update_group_caption
-                                        )
-                                    render_exclusion_rows(
-                                        variable,
-                                        initial_windows,
-                                        applied_windows,
-                                        source_text,
-                                        update_group_caption,
-                                    )
+                        if variable_settings_differ(variable):
+                            base_caption += " · Differs from dataset"
+                        expansion = ui.expansion(
+                            variable,
+                            caption=base_caption,
+                            value=True,
+                        ).classes("w-full")
+                        indicator_state["expansion"] = expansion
+                        with expansion:
+                            if has_range:
+                                render_range_row(variable, update_group_caption)
+                            render_exclusion_rows(
+                                variable,
+                                initial_windows,
+                                applied_windows,
+                                source_text,
+                                update_group_caption,
+                            )
 
         def save_check_draft() -> bool:
             try:
@@ -1814,6 +1392,18 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             exclusion_drafts.clear()
             range_job_status.set_text(f"Draft saved ({revision}).")
             return True
+
+        def save_ranges() -> None:
+            nonlocal resolved_config
+            if not range_drafts and not exclusion_drafts:
+                ui.notify("No L2 check changes to save", type="info")
+                return
+            if save_check_draft():
+                ui.notify("L2 check draft saved. Run L2 to apply it.")
+                resolved_config = provider.resolved_l2_config(site)
+                render_checks(var_select.value or [])
+
+        save_ranges_button.on_click(save_ranges)
 
         def apply_ranges() -> None:
             if not save_check_draft():
@@ -1859,7 +1449,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 resolved_config = provider.resolved_l2_config(site)
                 applied_ranges = provider.applied_range_checks(site)
                 applied_exclusions = provider.applied_exclude_dates(site)
-                refresh(rebuild_checks=True)
+                refresh()
                 range_job_status.set_text("L2 run complete; dataset refreshed.")
                 ui.notify("L2 checks applied.")
 
@@ -1867,10 +1457,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
         apply_ranges_button.on_click(apply_ranges)
 
-        def refresh(*, rebuild_checks: bool = False) -> None:
+        def refresh() -> None:
             variable = var_select.value
-            if rebuild_checks:
-                render_checks([variable] if variable else [])
+            render_checks([variable] if variable else [])
             start = start_date.value
             end = end_date.value
             if not variable:
@@ -1885,105 +1474,19 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 )
                 return
 
-            range_bounds = effective_range_bounds(
-                variable, resolved_config, overrides, range_drafts
-            )
             options = build_chart_options(
-                l2,
-                l1,
-                meta,
-                [variable],
-                start,
-                end,
-                bool(show_flagged.value),
-                range_bounds=range_bounds,
+                l2, l1, meta, [variable], start, end, bool(show_flagged.value)
             )
             plot_area.clear()
             with plot_area:
-                chart = ui.echart(dict(options)).classes("w-full h-full").style(
+                ui.echart(dict(options)).classes("w-full h-full").style(
                     "min-height: 0;"
-                )
-                chart_ref[variable] = chart
-
-                def handle_range_drag(event: Any) -> None:
-                    payload = event.args
-                    name = payload.get("name")
-                    value = payload.get("value")
-                    dragged_variable = payload.get("variable")
-                    if (
-                        dragged_variable != variable
-                        or name not in {"lower", "upper"}
-                    ):
-                        return
-                    try:
-                        new_value = round(float(value), 2)
-                    except (TypeError, ValueError):
-                        return
-                    bounds = effective_range_bounds(
-                        variable, resolved_config, overrides, range_drafts
-                    )
-                    if bounds is None:
-                        return
-                    lower = bounds["lower"]
-                    upper = bounds["upper"]
-                    if name == "lower":
-                        lower = new_value
-                    else:
-                        upper = new_value
-                    if (
-                        not np.isfinite(lower)
-                        or not np.isfinite(upper)
-                        or lower >= upper
-                    ):
-                        ui.notify(
-                            "Range lower bound must be less than the upper bound",
-                            type="warning",
-                        )
-                        ui.run_javascript(
-                            range_line_position_javascript(
-                                chart.id, name, bounds[name]
-                            )
-                        )
-                        return
-                    range_drafts[variable] = {
-                        "use_default": False,
-                        "lower": lower,
-                        "upper": upper,
-                    }
-                    render_checks([variable])
-                    ui.run_javascript(
-                        range_line_position_javascript(
-                            chart.id, name, new_value
-                        )
-                    )
-
-                chart.on(
-                    "range_drag",
-                    handle_range_drag,
-                    args=["name", "value", "variable"],
-                )
-
-            if range_bounds is not None:
-                ui.run_javascript(
-                    range_drag_javascript(
-                        chart.id,
-                        range_bounds,
-                        range_visibility.get(variable, True),
-                    )
-                )
-            else:
-                ui.run_javascript(
-                    "window.__fluxuiRangeObserver?.disconnect(); "
-                    "window.__fluxuiRangeObserver = undefined;"
                 )
 
             summary_table.rows = summary_rows(l2, [variable], start, end)
             summary_table.update()
 
-        var_select.on_value_change(lambda _event: refresh(rebuild_checks=True))
-        start_date.on_value_change(lambda _event: refresh())
-        end_date.on_value_change(lambda _event: refresh())
-        show_flagged.on_value_change(lambda _event: refresh())
-        refresh(rebuild_checks=True)
+        update_button.on_click(refresh)
+        refresh()
 
     ui.run(port=port, reload=reload, show=False, title="L2 time series")
