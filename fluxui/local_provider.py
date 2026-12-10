@@ -42,7 +42,6 @@ from .provider import AppliedQCSummary, annual_subset
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
-GOOD_CODES = (0, 10)
 
 
 def _load_ui_qc_config(

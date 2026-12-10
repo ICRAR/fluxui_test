@@ -26,7 +26,7 @@ from nicegui import ui
 
 from .provider import AppliedQCSummary, AppliedQCSummaryProvider, FluxProvider
 
-GOOD_CODES = (0, 10)
+FALLBACK_GOOD_CODES = (0, 10)
 CHECK_LABELS = {
     "range_check": "Range check",
     "exclude_dates": "Date exclusions",
@@ -345,6 +345,52 @@ def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     return ds.isel(time=(times >= start_ts) & (times < end_ts))
 
 
+def _flag_codes_from_attrs(flag: xr.DataArray) -> dict[str, int] | None:
+    """Return the name-to-code map declared on a QC flag variable."""
+    values = flag.attrs.get("flag_values")
+    meanings = flag.attrs.get("flag_meanings")
+    if not isinstance(meanings, str) or not isinstance(
+        values, (list, tuple, np.ndarray)
+    ):
+        return None
+    names = meanings.split()
+    try:
+        if len(names) != len(values):
+            return None
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, np.integer))
+            for value in values
+        ):
+            return None
+        return {name: int(value) for name, value in zip(names, values, strict=True)}
+    except TypeError:
+        return None
+
+
+def _qc_code_map(
+    flag: xr.DataArray | None, applied: AppliedQCSummary | None
+) -> dict[str, int]:
+    """Return declared flag codes, filled in by the provider summary."""
+    codes: dict[str, int] = {}
+    if flag is not None:
+        declared = _flag_codes_from_attrs(flag)
+        if declared is not None:
+            codes.update(declared)
+    if applied is not None:
+        for name, code in applied["flag_codes"].items():
+            codes.setdefault(name, code)
+    return codes
+
+
+def _good_codes(codes: dict[str, int]) -> tuple[int, ...]:
+    """Return usable QC codes, preferring the dataset's corrected code."""
+    corrected = codes.get("corrected")
+    if corrected is not None:
+        return (codes.get("good", 0), corrected)
+    return FALLBACK_GOOD_CODES
+
+
 def splitter_toggle_state(
     value: float | None, expanded_size: int, limits: tuple[int, int]
 ) -> tuple[int, list[int]]:
@@ -363,8 +409,12 @@ def build_chart_options(
     start: str,
     end: str,
     show_flagged: bool,
+    *,
+    applied: AppliedQCSummary | None = None,
 ) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
+    if applied is not None and l2.attrs.get("qc_summary_id") != applied["dataset_id"]:
+        applied = None
     l2_sub = _select_date_range(l2, start, end)
     l1_sub = _select_date_range(l1, start, end) if l1 is not None else None
 
@@ -408,8 +458,9 @@ def build_chart_options(
             and name in l1_sub
             and flag_name in l2_sub
         ):
-            flags = np.asarray(l2_sub[flag_name].to_numpy(), dtype=int)
-            bad = ~np.isin(flags, GOOD_CODES)
+            flag_da = l2_sub[flag_name]
+            flags = np.asarray(flag_da.to_numpy(), dtype=int)
+            bad = ~np.isin(flags, _good_codes(_qc_code_map(flag_da, applied)))
             if bad.any():
                 # Match flags to L1 values by timestamp, not array position.
                 aligned_l1 = l1_sub[name].reindex(time=l2_sub["time"])
@@ -580,25 +631,25 @@ def build_qc_summary(
 
     for name in names:
         flag_name = f"{name}_QCFlag"
+        flag_da = sub[flag_name] if flag_name in sub else None
         flags = (
-            np.asarray(sub[flag_name].to_numpy(), dtype=int)
-            if flag_name in sub
-            else None
+            np.asarray(flag_da.to_numpy(), dtype=int) if flag_da is not None else None
         )
         n_records = flags.size if flags is not None else sub.sizes["time"]
         record_counts[name] = n_records
 
+        codes = _qc_code_map(flag_da, applied)
+        good_codes = _good_codes(codes)
         append_row(
             name,
             "total",
             "Total",
-            int((~np.isin(flags, GOOD_CODES)).sum()) if flags is not None else None,
+            int((~np.isin(flags, good_codes)).sum()) if flags is not None else None,
             n_records,
         )
         if applied is None:
             continue
 
-        codes = applied["flag_codes"]
         checks = applied["checks"].get(name, [])
         check_codes = [(check, codes.get(check)) for check in checks]
         for check, code in check_codes:
@@ -620,7 +671,7 @@ def build_qc_summary(
                 missing = int((flags == missing_code).sum())
                 if missing:
                     append_row(name, "missing", "Missing", missing, n_records)
-            attributed_codes = [*GOOD_CODES]
+            attributed_codes = [*good_codes]
             if missing_code is not None:
                 attributed_codes.append(missing_code)
             attributed_codes.extend(code for _, code in check_codes if code is not None)
@@ -1766,7 +1817,14 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 return
 
             options = build_chart_options(
-                l2, l1, meta, [variable], start, end, bool(show_flagged.value)
+                l2,
+                l1,
+                meta,
+                [variable],
+                start,
+                end,
+                bool(show_flagged.value),
+                applied=applied_summary,
             )
             plot_area.clear()
             with plot_area:

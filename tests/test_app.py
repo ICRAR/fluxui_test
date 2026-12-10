@@ -100,6 +100,53 @@ class TestChartAxisLimits(unittest.TestCase):
             [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
         )
 
+    def test_flag_attrs_define_flagged_overlay(self) -> None:
+        """Declared QC codes, not hard-coded ones, decide overlay points."""
+        l2 = self.l2.copy(deep=True)
+        l2["Fco2_QCFlag"].values[:] = [0, 11, 2, 2, 2, 2, 2]
+        l2["Fco2_QCFlag"].attrs.update(
+            {"flag_values": [0, 2, 11], "flag_meanings": "good range_check corrected"}
+        )
+        options = build_chart_options(
+            l2,
+            self.l1,
+            variable_metadata(l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            True,
+        )
+        # Code 11 is corrected/usable, so only code 2 contributes overlay points.
+        self.assertEqual(
+            options["series"][1]["data"],
+            [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
+        )
+
+    def test_summary_codes_define_flagged_overlay_without_attrs(self) -> None:
+        """The summary's corrected code drives the overlay when attrs are absent."""
+        l2 = self.l2.copy(deep=True)
+        l2["Fco2_QCFlag"].values[:] = [0, 11, 2, 2, 2, 2, 2]
+        l2.attrs["qc_summary_id"] = "build-1"
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"missing": 1, "corrected": 11, "range_check": 2},
+        }
+        options = build_chart_options(
+            l2,
+            self.l1,
+            variable_metadata(l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            True,
+            applied=applied,
+        )
+        self.assertEqual(
+            options["series"][1]["data"],
+            [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
+        )
+
     def test_missing_l1_keeps_l2_limits(self) -> None:
         # The overlay remains optional when no L1 dataset is available.
         options = self.chart(True, None)
@@ -381,6 +428,45 @@ class TestCheckSummary(unittest.TestCase):
         )
         self.assertEqual(rows[1]["flagged_pct"], "14.3%")
         self.assertEqual(len({row["id"] for row in rows}), len(rows))
+
+    def test_flag_attrs_take_precedence_over_summary_codes(self) -> None:
+        """The loaded QCFlag encoding outranks a stale summary code."""
+        dataset = self.dataset.copy(deep=True)
+        dataset["Fco2_QCFlag"].values[:] = [0, 11, 2, 0, 0, 0, 0]
+        dataset["Fco2_QCFlag"].attrs.update(
+            {"flag_values": [0, 2, 11], "flag_meanings": "good range_check corrected"}
+        )
+        stale: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"missing": 1, "corrected": 10, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2"], "2025-01-01", "2025-01-01", stale
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [("Total", 1), ("Range check", 1)],
+        )
+
+    def test_summary_corrected_code_is_used_without_attrs(self) -> None:
+        """Without flag attrs, the summary's corrected code defines usability."""
+        dataset = self.dataset.copy(deep=True)
+        dataset["Fco2_QCFlag"].values[:] = [0, 11, 2, 0, 0, 0, 0]
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"missing": 1, "corrected": 11, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [("Total", 1), ("Range check", 1)],
+        )
 
     def test_unexpected_check_code_is_reported_as_unavailable(self) -> None:
         """A malformed summary must not raise while indexing a missing code."""

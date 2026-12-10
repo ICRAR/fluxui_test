@@ -201,7 +201,9 @@ windows share one QC code and are grouped in one row. Missing and other QC
 flags are reported separately when present. Older datasets without recorded
 applied-check details, or datasets whose metadata is invalid, show only the
 total until L2 is rebuilt. A provider summary is invalid when its shape or
-types are wrong, or when an applied check has no recorded flag code.
+types are wrong, or when an applied check has no recorded flag code. Usable QC
+codes come from the dataset's `flag_values`/`flag_meanings` attributes, falling
+back to the recorded summary and then to the built-in defaults.
 
 Per-check details come from the optional `AppliedQCSummaryProvider`
 capability. A provider that implements only the original `FluxProvider`
