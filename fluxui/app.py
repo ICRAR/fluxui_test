@@ -1052,11 +1052,17 @@ def build_chart_options(
         },
         "yAxis": y_axis,
         "dataZoom": [
-            {"type": "inside", "start": 0, "end": 100},
+            {
+                "type": "inside",
+                "start": 0,
+                "end": 100,
+                "filterMode": "none",
+            },
             {
                 "type": "slider",
                 "start": 0,
                 "end": 100,
+                "filterMode": "none",
                 "backgroundColor": SILVER,
                 "borderColor": TAUPE,
                 "fillerColor": "rgba(141, 91, 76, 0.22)",

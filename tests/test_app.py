@@ -118,6 +118,12 @@ class TestChartAxisLimits(unittest.TestCase):
             ["1.1", "1.2", "2", "0.3", "-0.13"],
         )
 
+    def test_zoom_keeps_masked_points_connected_only_to_real_neighbors(self) -> None:
+        options = self.chart(False, self.l1)
+        self.assertTrue(
+            all(item["filterMode"] == "none" for item in options["dataZoom"])
+        )
+
     def test_no_finite_values_have_no_axis_limits(self) -> None:
         self.l2["Fco2"][:] = np.nan
         options = self.chart(False, None)
