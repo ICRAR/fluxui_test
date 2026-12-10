@@ -495,6 +495,34 @@ class TestRangeCheckGraph(unittest.TestCase):
             {"lower": -30.0, "upper": 35.0},
         )
 
+    def test_graph_hides_saved_bounds_when_applied_metadata_is_missing(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "range_check": {
+                        "value": {"lower": -40.0, "upper": 40.0},
+                    }
+                }
+            }
+        }
+        overrides = {
+            "Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}
+        }
+
+        self.assertIsNone(
+            graph_range_bounds("Fco2", None, {}, resolved, overrides)
+        )
+        self.assertEqual(
+            graph_range_bounds(
+                "Fco2",
+                None,
+                {"Fco2": {"use_default": False, "lower": -30, "upper": 30}},
+                resolved,
+                overrides,
+            ),
+            {"lower": -30.0, "upper": 30.0},
+        )
+
     def test_editor_bound_preserves_saved_other_side_for_a_graph_drag(self) -> None:
         saved = {
             "Fco2": {

@@ -390,9 +390,9 @@ def graph_range_bounds(
         return effective_range_bounds(
             variable, resolved_config, overrides, range_drafts
         )
-    if applied_ranges is not None:
-        return _float_bounds(applied_ranges.get(variable))
-    return effective_range_bounds(variable, resolved_config, overrides, range_drafts)
+    if applied_ranges is None:
+        return None
+    return _float_bounds(applied_ranges.get(variable))
 
 
 def drag_edit_bounds(
