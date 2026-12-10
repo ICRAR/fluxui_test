@@ -9,6 +9,7 @@ The UI never imports this module directly; it only depends on FluxProvider.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -190,10 +191,15 @@ def export_netcdf(ds: xr.Dataset, output_path: Path) -> None:
             }
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_name(f"{output_path.stem}.tmp{output_path.suffix}")
-    tmp_path.unlink(missing_ok=True)
-    ds.to_netcdf(tmp_path)
-    tmp_path.replace(output_path)
+    # A unique temp path prevents concurrent writers from unlinking each other.
+    tmp_path = output_path.with_name(
+        f"{output_path.stem}.{uuid.uuid4().hex}.tmp{output_path.suffix}"
+    )
+    try:
+        ds.to_netcdf(tmp_path)
+        tmp_path.replace(output_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def netcdf_bytes(ds: xr.Dataset) -> bytes:
@@ -411,19 +417,63 @@ class LocalProvider:
     def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
         """Return the range checks recorded when this site's L2 file was built."""
         path = self.processed_dir / f"{site}_L2_variables.json"
-        if not path.exists():
+        with self._lock:
+            if not path.exists():
+                return None
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        range_checks = payload.get("range_checks")
+        if range_checks is None:
             return None
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload.get("range_checks")
+        if not isinstance(range_checks, dict):
+            raise ValueError(
+                f"Invalid applied range metadata for {site}: "
+                "'range_checks' must be a mapping"
+            )
+
+        validated: dict[str, dict[str, Any]] = {}
+        for variable, spec in range_checks.items():
+            if not isinstance(spec, dict):
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "entry must be a mapping"
+                )
+            lower_value = spec.get("lower")
+            upper_value = spec.get("upper")
+            if lower_value is None or upper_value is None:
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower and upper are required"
+                )
+            try:
+                lower = float(lower_value)
+                upper = float(upper_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower and upper must be numeric"
+                ) from exc
+            if not math.isfinite(lower) or not math.isfinite(upper):
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower and upper must be finite"
+                )
+            if lower >= upper:
+                raise ValueError(
+                    f"Invalid applied range metadata for {site}/{variable}: "
+                    "lower must be less than upper"
+                )
+            validated[str(variable)] = {**spec, "lower": lower, "upper": upper}
+        return validated
 
     def applied_exclude_dates(
         self, site: str
     ) -> dict[str, list[dict[str, Any]]] | None:
         """Return date exclusions recorded when this site's L2 file was built."""
         path = self.processed_dir / f"{site}_L2_variables.json"
-        if not path.exists():
-            return None
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        with self._lock:
+            if not path.exists():
+                return None
+            payload = json.loads(path.read_text(encoding="utf-8"))
         return payload.get("exclude_dates")
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
@@ -557,18 +607,17 @@ class LocalProvider:
         l2 = apply_qc(l1.copy(deep=True), resolved)
         l2.attrs["processing_level"] = "L2"
 
-        export_netcdf(l2, self._nc_path(site, "L2"))
-        self._write_variable_metadata(site, l2, qc, resolved)
+        self._publish_l2_result(site, l2, qc, resolved)
         messages.append(f"Exported {self._nc_path(site, 'L2').name}")
         return l2
 
-    def _write_variable_metadata(
+    def _variable_metadata_payload(
         self,
         site: str,
         ds: xr.Dataset,
         qc: SiteQCConfig,
         resolved: SiteQCConfig,
-    ) -> None:
+    ) -> dict[str, Any]:
         range_checks = {}
         exclude_dates = {}
         for variable, spec in resolved.variables.items():
@@ -588,7 +637,7 @@ class LocalProvider:
                 exclude_dates[variable] = [
                     window.model_dump(mode="json") for window in spec.exclude_dates
                 ]
-        payload = {
+        return {
             "site": site,
             "processing_level": ds.attrs.get("processing_level", "L2"),
             "time_step": int(ds.attrs.get("time_step", 30)),
@@ -599,9 +648,64 @@ class LocalProvider:
             "range_checks": range_checks,
             "exclude_dates": exclude_dates,
         }
+
+    def _write_variable_metadata(
+        self,
+        site: str,
+        ds: xr.Dataset,
+        qc: SiteQCConfig,
+        resolved: SiteQCConfig,
+    ) -> None:
         path = self.processed_dir / f"{site}_L2_variables.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        payload = self._variable_metadata_payload(site, ds, qc, resolved)
+        temp_path = path.with_name(f"{path.stem}.{uuid.uuid4().hex}.tmp.json")
+        try:
+            temp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            with self._lock:
+                temp_path.replace(path)
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+    def _publish_l2_result(
+        self,
+        site: str,
+        ds: xr.Dataset,
+        qc: SiteQCConfig,
+        resolved: SiteQCConfig,
+    ) -> None:
+        nc_path = self._nc_path(site, "L2")
+        metadata_path = self.processed_dir / f"{site}_L2_variables.json"
+        metadata_path.parent.mkdir(parents=True, exist_ok=True)
+        nc_temp = nc_path.with_name(
+            f"{nc_path.stem}.{uuid.uuid4().hex}.tmp{nc_path.suffix}"
+        )
+        metadata_temp = metadata_path.with_name(
+            f"{metadata_path.stem}.{uuid.uuid4().hex}.tmp.json"
+        )
+        payload = self._variable_metadata_payload(site, ds, qc, resolved)
+        try:
+            spatial = [dim for dim in ("latitude", "longitude") if dim in ds.dims]
+            netcdf_ds = ds.squeeze(spatial, drop=True) if spatial else ds
+            netcdf_ds = netcdf_ds.drop_vars("crs", errors="ignore")
+            netcdf_ds.attrs = {
+                key: _netcdf_safe(value) for key, value in netcdf_ds.attrs.items()
+            }
+            for name in netcdf_ds.variables:
+                if netcdf_ds[name].attrs:
+                    netcdf_ds[name].attrs = {
+                        key: _netcdf_safe(value)
+                        for key, value in netcdf_ds[name].attrs.items()
+                    }
+            netcdf_ds.to_netcdf(nc_temp)
+            metadata_temp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            # Readers acquire the lock so they cannot observe a split publication.
+            with self._lock:
+                nc_temp.replace(nc_path)
+                metadata_temp.replace(metadata_path)
+        finally:
+            nc_temp.unlink(missing_ok=True)
+            metadata_temp.unlink(missing_ok=True)
 
     def prepare(self, site: str) -> None:
         """Synchronously build L1 and L2 from the operational L2 config."""
@@ -632,6 +736,12 @@ class LocalProvider:
             "log": [],
         }
         with self._lock:
+            # One active job per site prevents overlapping QC over the same outputs.
+            if any(
+                job["site"] == site and job["status"] in {"queued", "running"}
+                for job in self._jobs.values()
+            ):
+                raise ValueError(f"L2 run already in progress for {site}")
             self._jobs[job_id] = job
 
         thread = threading.Thread(target=self._run_job, args=(job_id,), daemon=True)
@@ -680,10 +790,12 @@ class LocalProvider:
             raise FileNotFoundError(
                 f"{level} data not found for {site}: {path}. Run a build first."
             )
-        dataset = xr.open_dataset(path).load()
+        with self._lock:
+            with xr.open_dataset(path, cache=False) as dataset:
+                loaded = dataset.load()
         if start is not None or end is not None:
-            dataset = dataset.sel(time=slice(start, end))
-        return dataset
+            loaded = loaded.sel(time=slice(start, end))
+        return loaded
 
     def export_nc(self, site: str, level: str, year: int) -> bytes:
         dataset = self.open_dataset(site, level)

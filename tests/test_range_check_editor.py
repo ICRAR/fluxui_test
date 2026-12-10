@@ -116,14 +116,14 @@ class TestRangeEditorSelection(unittest.TestCase):
 
     def test_draft_changes_include_hidden_variable_edits(self) -> None:
         drafts = {
-            "Fco2": {"use_default": False, "lower": -40.0, "upper": 40.0},
+            "Fco2": {"use_default": False, "lower": -40.004, "upper": 40.01},
             "Fe": {"use_default": True, "lower": -100.0, "upper": 600.0},
         }
 
         self.assertEqual(
             range_draft_changes(drafts),
             {
-                "Fco2": {"lower": -40.0, "upper": 40.0},
+                "Fco2": {"lower": -40.004, "upper": 40.01},
                 "Fe": None,
             },
         )
@@ -145,7 +145,7 @@ class TestRangeOverrideUpdates(unittest.TestCase):
     def test_override_inherited_range_without_mutating_original(self) -> None:
         config = {"Fco2": {"dependency_check": ["Ta_2m"]}}
         updated = update_range_overrides(
-            config, {"Fco2": {"lower": -40.0, "upper": 40.0}}
+            config, {"Fco2": {"lower": -40.004, "upper": 40.006}}
         )
 
         self.assertEqual(
@@ -153,7 +153,7 @@ class TestRangeOverrideUpdates(unittest.TestCase):
             {
                 "Fco2": {
                     "dependency_check": ["Ta_2m"],
-                    "range_check": {"lower": -40.0, "upper": 40.0},
+                    "range_check": {"lower": -40.004, "upper": 40.006},
                 }
             },
         )

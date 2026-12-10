@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import unittest
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import numpy as np
@@ -21,7 +23,7 @@ from fluxcore.services.metadata.qc_config_schema import (
 )
 
 from fluxui.fake_provider import FakeProvider
-from fluxui.local_provider import LocalProvider
+from fluxui.local_provider import LocalProvider, export_netcdf
 
 
 class TestFakeProvider(unittest.TestCase):
@@ -67,6 +69,15 @@ class TestFakeProvider(unittest.TestCase):
             exclusions,
         )
 
+    def test_duplicate_site_run_is_rejected_by_local_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = LocalProvider(data_root=tmp)
+            with mock.patch.object(threading, "Thread") as thread_cls:
+                provider.submit_run("TestSite", "L2", "build")
+                with self.assertRaisesRegex(ValueError, "already in progress"):
+                    provider.submit_run("TestSite", "L2", "build")
+            thread_cls.return_value.start.assert_called_once()
+
     def test_open_dataset(self) -> None:
         ds = self.provider.open_dataset("TestSite", "L2")
         self.assertIn("Fco2", ds.data_vars)
@@ -99,6 +110,90 @@ class TestFakeProvider(unittest.TestCase):
 
 
 class TestAnnualExport(unittest.TestCase):
+    def test_invalid_applied_range_metadata_is_reported(self) -> None:
+        invalid_entries = (
+            {"Fco2": {"lower": 1}},
+            {"Fco2": {"lower": "bad", "upper": 2}},
+            {"Fco2": {"lower": 1, "upper": float("inf")}},
+            {"Fco2": {"lower": 2, "upper": 1}},
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            path = processed / "TestSite_L2_variables.json"
+            provider = LocalProvider(data_root=root)
+            for entries in invalid_entries:
+                with self.subTest(entries=entries):
+                    path.write_text(
+                        json.dumps({"range_checks": entries}),
+                        encoding="utf-8",
+                    )
+                    with self.assertRaisesRegex(
+                        ValueError, "Invalid applied range metadata"
+                    ):
+                        provider.applied_range_checks("TestSite")
+
+    def test_missing_applied_range_metadata_remains_absent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            path = processed / "TestSite_L2_variables.json"
+            path.write_text("{}", encoding="utf-8")
+
+            provider = LocalProvider(data_root=root)
+
+            self.assertIsNone(provider.applied_range_checks("TestSite"))
+
+    def test_open_dataset_does_not_reuse_file_after_atomic_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            processed = root / "processed"
+            processed.mkdir()
+            path = processed / "TestSite_L2.nc"
+            original = xr.Dataset(
+                {"Fco2": ("time", [5.0, 40.0])},
+                coords={"time": pd.date_range("2025-01-01", periods=2)},
+            )
+            replacement = original.copy(deep=True)
+            replacement["Fco2"][:] = [5.0, 20.0]
+            original.to_netcdf(path)
+
+            provider = LocalProvider(data_root=root)
+            stale = provider.open_dataset("TestSite", "L2")
+            self.assertIsInstance(stale["Fco2"].data, np.ndarray)
+            replacement.to_netcdf(path.with_suffix(".tmp.nc"))
+            path.with_suffix(".tmp.nc").replace(path)
+            refreshed = provider.open_dataset("TestSite", "L2")
+
+            self.assertEqual(float(stale["Fco2"].max()), 40.0)
+            self.assertEqual(float(refreshed["Fco2"].max()), 20.0)
+
+    def test_export_netcdf_uses_unique_temporary_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "result.nc"
+            dataset = xr.Dataset(
+                {"Fco2": ("time", [1.0])},
+                coords={"time": pd.date_range("2025-01-01", periods=1)},
+            )
+            observed: list[Path] = []
+            original = xr.Dataset.to_netcdf
+
+            def capture(
+                frame: xr.Dataset, path: str | Path, *args: Any, **kwargs: Any
+            ) -> Any:
+                observed.append(Path(path))
+                return original(frame, path, *args, **kwargs)
+
+            with mock.patch.object(xr.Dataset, "to_netcdf", capture):
+                export_netcdf(dataset, output)
+                export_netcdf(dataset, output)
+
+            self.assertEqual(len(observed), 2)
+            self.assertNotEqual(observed[0], observed[1])
+            self.assertTrue(all(path.name.startswith("result.") for path in observed))
+
     def test_exports_only_requested_calendar_year(self) -> None:
         times = pd.to_datetime(
             [
