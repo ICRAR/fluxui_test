@@ -316,6 +316,11 @@ def range_draft_changes(
     return changes
 
 
+def range_draft_has_bounds(draft: dict[str, Any]) -> bool:
+    """Return whether an edit draft contains both numeric bounds."""
+    return draft.get("lower") is not None and draft.get("upper") is not None
+
+
 def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     start_ts = pd.Timestamp(start)
     end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
@@ -1736,6 +1741,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "edited_bound": bound,
                         }
                         update_group_caption()
+                        if not range_draft_has_bounds(range_drafts[variable_name]):
+                            return
                         chart = chart_ref.get(variable_name)
                         start = start_date.value
                         end = end_date.value

@@ -18,6 +18,7 @@ from fluxui.app import (
     dragged_range_draft,
     effective_range_bounds,
     graph_range_bounds,
+    range_draft_has_bounds,
     range_drag_javascript,
     range_line_position_javascript,
     range_visibility_javascript,
@@ -339,6 +340,18 @@ class TestRangeCheckGraph(unittest.TestCase):
                 },
             ),
             {"lower": 1.001, "upper": 1.01},
+        )
+
+    def test_incomplete_bound_draft_does_not_trigger_chart_update(self) -> None:
+        self.assertFalse(
+            range_draft_has_bounds(
+                {"use_default": False, "lower": -25.0, "upper": None}
+            )
+        )
+        self.assertTrue(
+            range_draft_has_bounds(
+                {"use_default": False, "lower": -25.0, "upper": 30.0}
+            )
         )
 
     def test_live_axis_expansion_anchors_dragged_line_to_pointer(self) -> None:
