@@ -1,6 +1,7 @@
 """Tests for the viewer's chart options and QC summary."""
 
 import unittest
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -11,10 +12,12 @@ from fluxui.app import (
     ChartOptions,
     build_chart_options,
     build_qc_summary,
+    provider_applied_qc_summary,
     splitter_toggle_state,
     variable_metadata,
 )
-from fluxui.provider import AppliedQCSummary
+from fluxui.fake_provider import FakeProvider
+from fluxui.provider import AppliedQCSummary, FluxProvider
 
 
 class TestSplitterToggleState(unittest.TestCase):
@@ -234,6 +237,27 @@ class TestViewerDateRange(unittest.TestCase):
         self.assertNotIn("min", options["yAxis"])
         self.assertNotIn("max", options["yAxis"])
         self.assertEqual(options["series"][0]["data"], [])
+
+
+class TestOptionalSummaryCapability(unittest.TestCase):
+    def test_provider_without_the_method_returns_no_summary(self) -> None:
+        class LegacyProvider:
+            """Implements the original FluxProvider contract only."""
+
+            def list_sites(self) -> list[str]:
+                return ["TestSite"]
+
+        provider = cast(FluxProvider, LegacyProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_supporting_provider_returns_its_summary(self) -> None:
+        provider = FakeProvider()
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+        provider.submit_run("TestSite")
+        summary = provider_applied_qc_summary(provider, "TestSite")
+        self.assertIsNotNone(summary)
+        assert summary is not None
+        self.assertIn("Fco2", summary["checks"])
 
 
 class TestCheckSummary(unittest.TestCase):

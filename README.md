@@ -201,6 +201,10 @@ windows share one QC code and are grouped in one row. Missing and other QC
 flags are reported separately when present. Older datasets without recorded
 applied-check details show only the total until L2 is rebuilt.
 
+Per-check details come from the optional `AppliedQCSummaryProvider`
+capability. A provider that implements only the original `FluxProvider`
+contract still works; the summary then shows the total only.
+
 ## Tests
 
 After installing `fluxcore` as described above, install the test dependencies

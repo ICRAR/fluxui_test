@@ -24,7 +24,7 @@ import pandas as pd
 import xarray as xr
 from nicegui import ui
 
-from .provider import AppliedQCSummary, FluxProvider
+from .provider import AppliedQCSummary, AppliedQCSummaryProvider, FluxProvider
 
 GOOD_CODES = (0, 10)
 CHECK_LABELS = {
@@ -495,6 +495,15 @@ def build_chart_options(
     }
 
 
+def provider_applied_qc_summary(
+    provider: FluxProvider, site: str
+) -> AppliedQCSummary | None:
+    """Return applied QC metadata, or None if the provider lacks the capability."""
+    if not isinstance(provider, AppliedQCSummaryProvider):
+        return None
+    return provider.applied_qc_summary(site)
+
+
 def build_qc_summary(
     l2: xr.Dataset,
     names: list[str],
@@ -601,6 +610,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             l1 = None
 
         meta = variable_metadata(l2)
+        summary_supported = isinstance(provider, AppliedQCSummaryProvider)
         times = pd.to_datetime(l2["time"].values)
         min_date = times.min().date().isoformat()
         max_date = times.max().date().isoformat()
@@ -1016,7 +1026,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         resolved_config = provider.resolved_l2_config(site)
         applied_ranges = provider.applied_range_checks(site)
         applied_exclusions = provider.applied_exclude_dates(site)
-        applied_summary = provider.applied_qc_summary(site)
+        applied_summary = provider_applied_qc_summary(provider, site)
         range_drafts: dict[str, dict[str, Any]] = {}
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
 
@@ -1676,7 +1686,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 resolved_config = provider.resolved_l2_config(site)
                 applied_ranges = provider.applied_range_checks(site)
                 applied_exclusions = provider.applied_exclude_dates(site)
-                applied_summary = provider.applied_qc_summary(site)
+                applied_summary = provider_applied_qc_summary(provider, site)
                 refresh(rebuild_checks=True)
                 range_job_status.set_text("L2 run complete; dataset refreshed.")
                 ui.notify("L2 checks applied.")
@@ -1716,7 +1726,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 applied_summary is not None
                 and l2.attrs.get("qc_summary_id") == applied_summary["dataset_id"]
             )
-            if not summary_available:
+            if not summary_supported:
+                summary_status.set_text(
+                    "This provider does not report per-check QC details; "
+                    "showing the total only."
+                )
+            elif not summary_available:
                 summary_status.set_text(
                     "Applied-check details unavailable for this dataset. "
                     "Run L2 to record them."
