@@ -240,7 +240,10 @@ class TestViewerDateRange(unittest.TestCase):
 
 
 class TestOptionalSummaryCapability(unittest.TestCase):
+    """Per-check metadata is optional; older or failing providers still load."""
+
     def test_provider_without_the_method_returns_no_summary(self) -> None:
+        """A provider implementing only the original contract is not rejected."""
         class LegacyProvider:
             """Implements the original FluxProvider contract only."""
 
@@ -251,6 +254,7 @@ class TestOptionalSummaryCapability(unittest.TestCase):
         self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
 
     def test_provider_errors_in_summary_are_treated_as_unavailable(self) -> None:
+        """Malformed or unreadable metadata must not abort page setup."""
         class BrokenProvider:
             def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
                 raise ValueError("invalid metadata")
@@ -266,6 +270,7 @@ class TestOptionalSummaryCapability(unittest.TestCase):
         self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
 
     def test_supporting_provider_returns_its_summary(self) -> None:
+        """Summary metadata only exists once a run has recorded it."""
         provider = FakeProvider()
         self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
         provider.submit_run("TestSite")
@@ -276,7 +281,11 @@ class TestOptionalSummaryCapability(unittest.TestCase):
 
 
 class TestCheckSummary(unittest.TestCase):
+    """Per-check counts attribute each record to its final recorded QC cause."""
+
     def setUp(self) -> None:
+        # Codes cover usable data, missing, every applied check, and an
+        # unrecognised flag that should be reported as "Other QC flags".
         self.dataset = xr.Dataset(
             {
                 "Fco2": ("time", np.ones(7)),
@@ -299,6 +308,7 @@ class TestCheckSummary(unittest.TestCase):
         }
 
     def test_final_cause_counts_include_zero_missing_and_unknown_codes(self) -> None:
+        """Every applied check gets a row, including checks with no flags."""
         counts, rows = build_qc_summary(
             self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", self.applied
         )
@@ -319,6 +329,7 @@ class TestCheckSummary(unittest.TestCase):
         self.assertEqual(len({row["id"] for row in rows}), len(rows))
 
     def test_missing_or_mismatched_metadata_shows_only_total(self) -> None:
+        """Metadata from another build must not describe the loaded dataset."""
         mismatched: AppliedQCSummary = {**self.applied, "dataset_id": "another-build"}
         for applied in (None, mismatched):
             with self.subTest(applied=applied):
@@ -330,6 +341,7 @@ class TestCheckSummary(unittest.TestCase):
                 )
 
     def test_missing_flags_are_not_reported_as_zero(self) -> None:
+        """Without a QC flag variable, counts are unknown rather than zero."""
         dataset = self.dataset.drop_vars("Fco2_QCFlag")
         counts, rows = build_qc_summary(
             dataset, ["Fco2"], "2025-01-01", "2025-01-01", self.applied
@@ -339,6 +351,7 @@ class TestCheckSummary(unittest.TestCase):
         self.assertTrue(all(row["flagged"] == "N/A" for row in rows))
 
     def test_empty_range_keeps_applied_check_rows(self) -> None:
+        """A range with no records still lists each applied check at zero."""
         counts, rows = build_qc_summary(
             self.dataset, ["Fco2"], "2025-01-02", "2025-01-02", self.applied
         )
@@ -347,6 +360,7 @@ class TestCheckSummary(unittest.TestCase):
         self.assertTrue(all(row["flagged"] == 0 for row in rows))
 
     def test_record_counts_remain_per_variable(self) -> None:
+        """Counts are keyed per variable so multi-variable rows stay distinct."""
         dataset = self.dataset.assign(Fe=("time", np.ones(7)))
         counts, rows = build_qc_summary(
             dataset, ["Fco2", "Fe"], "2025-01-01", "2025-01-01", self.applied

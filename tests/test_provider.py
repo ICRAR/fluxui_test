@@ -77,6 +77,7 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(ds.sizes["time"], 10)
 
     def test_disabled_checks_are_not_recorded_as_applied(self) -> None:
+        """Applied metadata must describe enabled checks only."""
         self.provider.save_l2_config(
             "TestSite",
             {
@@ -434,6 +435,7 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertIsNone(provider.applied_qc_summary("TestSite"))
 
     def test_summary_metadata_is_optional_but_invalid_data_is_rejected(self) -> None:
+        """A missing summary is fine; malformed metadata raises for callers."""
         with tempfile.TemporaryDirectory() as tmp:
             provider = LocalProvider(data_root=tmp)
             path = provider.processed_dir / "TestSite_L2_variables.json"
@@ -467,7 +469,12 @@ class TestYamlCommentPreservation(unittest.TestCase):
 
 
 class TestEnabledChecks(unittest.TestCase):
+    """UI enable switches must affect QC and the applied-check snapshot."""
+
     def test_build_uses_enabled_checks_and_records_only_applied_checks(self) -> None:
+        """Disabling a check keeps its settings but stops it flagging data."""
+        # Range bounds come from the fluxcore default, so the disabled switch
+        # removes an inherited check rather than a site override.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             provider = LocalProvider(
@@ -506,6 +513,7 @@ class TestEnabledChecks(unittest.TestCase):
                     resolved["Fco2"]["fields"]["range_check"]["source"], "default"
                 )
                 l2 = provider._build_l2("TestSite")
+                # Only the enabled 01:00 window flags data; the outlier is kept.
                 self.assertEqual(l2["Fco2_QCFlag"].values.tolist(), [0, 0, 6, 0])
                 self.assertEqual(l2["Fco2"].values[0], 100.0)
                 self.assertEqual(provider.applied_range_checks("TestSite"), {})
@@ -528,6 +536,7 @@ class TestEnabledChecks(unittest.TestCase):
                 config["Fco2"]["exclude_dates"][1]["enabled"] = False
                 provider.save_l2_config("TestSite", config)
                 l2 = provider._build_l2("TestSite")
+                # The range flags 00:00; the enabled exclusion flags 01:00.
                 self.assertEqual(l2["Fco2_QCFlag"].values.tolist(), [2, 6, 0, 0])
                 applied_ranges = provider.applied_range_checks("TestSite")
                 self.assertIsNotNone(applied_ranges)
@@ -542,6 +551,7 @@ class TestEnabledChecks(unittest.TestCase):
                 )
 
     def test_overlapping_checks_count_only_final_recorded_cause(self) -> None:
+        """Exclusions overwrite the range cause, so range_check counts zero."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             provider = LocalProvider(
@@ -576,6 +586,7 @@ class TestEnabledChecks(unittest.TestCase):
             )
 
     def test_site_override_and_operational_config_are_respected(self) -> None:
+        """A working draft wins for UI builds; prepare() uses operational config."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             provider = LocalProvider(
@@ -613,6 +624,7 @@ class TestEnabledChecks(unittest.TestCase):
                 )
 
     def test_saving_switches_preserves_nested_yaml_comments(self) -> None:
+        """Switch edits update values in place so attached comments survive."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             provider = LocalProvider(
@@ -646,6 +658,7 @@ class TestEnabledChecks(unittest.TestCase):
             self.assertEqual(provider.load_l2_config("TestSite"), config)
 
     def test_invalid_switches_are_rejected(self) -> None:
+        """Enable switches are booleans, not truthy strings."""
         for config in (
             {"Fco2": {"range_check_enabled": "false"}},
             {"Fco2": {"exclude_dates": [{"enabled": "false"}]}},

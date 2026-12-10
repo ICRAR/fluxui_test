@@ -97,6 +97,7 @@ class TestAppliedCheckComparison(unittest.TestCase):
         self.assertFalse(check_settings_differ(None, [], None, []))
 
     def test_disabled_windows_do_not_affect_applied_comparison(self) -> None:
+        """A disabled window is not part of the effective check behavior."""
         disabled = {"start": "2025-01-01", "end": None, "enabled": False}
         self.assertFalse(check_settings_differ(None, [disabled], None, []))
         self.assertTrue(
@@ -131,6 +132,7 @@ class TestRangeEditorSelection(unittest.TestCase):
 
 class TestRangeOverrideUpdates(unittest.TestCase):
     def test_range_switch_is_independent_of_bounds_override(self) -> None:
+        """Disabling keeps any site bounds; enabling removes only the switch."""
         config = {"Fco2": {"dependency_check": ["Ta_2m"]}}
         disabled = update_range_enabled(config, {"Fco2": {"enabled": False}})
         self.assertEqual(
@@ -184,6 +186,7 @@ class TestRangeOverrideUpdates(unittest.TestCase):
 
 class TestExcludeDateUpdates(unittest.TestCase):
     def test_disabled_windows_keep_their_settings(self) -> None:
+        """Disabling a window preserves its bounds and comment for later reuse."""
         updated = update_exclude_dates(
             {},
             {"Fco2": [{"start": "2025-01-01", "comment": "bad", "enabled": False}]},
