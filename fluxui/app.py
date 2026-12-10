@@ -513,6 +513,7 @@ def range_drag_javascript(
       let attempts = 0;
       window.__fluxuiRangeCancelExpansion?.();
       window.__fluxuiRangeObserver?.disconnect();
+      window.__fluxuiRangePending ||= {{}};
       const install = () => {{
         if (window.__fluxuiRangeInstallToken !== installToken) return;
         if (++attempts > 40) return;
@@ -524,15 +525,24 @@ def range_drag_javascript(
         }}
         if (window.__fluxuiRangeInstallToken !== installToken) return;
         const chart = comp.chart;
+        const pending = window.__fluxuiRangePending[id] || {{}};
+        const initialBounds = pending.bounds || {{lower: lower, upper: upper}};
+        const initialDataBounds =
+          pending.dataBounds !== undefined
+            ? pending.dataBounds
+            : {(
+                f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+                if data_bounds is not None
+                else "null"
+            )};
+        const initialVisible =
+          pending.visible !== undefined ? pending.visible : {str(visible).lower()};
         window.__fluxuiRangeChart = chart;
         window.__fluxuiRangeChartId = id;
-        window.__fluxuiRangeBounds = {{ lower: lower, upper: upper }};
-        window.__fluxuiRangeDataBounds = {(
-            f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
-            if data_bounds is not None
-            else "null"
-        )};
-        window.__fluxuiRangeVisible = {str(visible).lower()};
+        window.__fluxuiRangeBounds = initialBounds;
+        window.__fluxuiRangeDataBounds = initialDataBounds;
+        window.__fluxuiRangeVisible = initialVisible;
+        delete window.__fluxuiRangePending[id];
         window.__fluxuiRangeDragging = false;
         window.__fluxuiRangeGroups = {{}};
         window.__fluxuiRangeWidth = null;
@@ -751,9 +761,23 @@ def range_line_position_javascript(
         raise ValueError(f"Unsupported range bound: {bound_name}")
     return f"""
     (() => {{
+      window.__fluxuiRangePending ||= {{}};
+      const pending = window.__fluxuiRangePending[{chart_id}] || {{}};
+      pending.bounds = {{
+        lower: {float(bounds["lower"])},
+        upper: {float(bounds["upper"])}
+      }};
+      pending.dataBounds = {(
+          f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+          if data_bounds is not None
+          else "window.__fluxuiRangeDataBounds || null"
+      )};
+      pending.visible = {str(visible).lower()};
+      window.__fluxuiRangePending[{chart_id}] = pending;
       const comp = getElement({chart_id});
       const chart = comp?.chart;
       if (!chart || window.__fluxuiRangeChart !== chart) return;
+      delete window.__fluxuiRangePending[{chart_id}];
       const value = {float(value)};
       window.__fluxuiRangeBounds['{bound_name}'] = value;
       window.__fluxuiRangeBounds.lower = {float(bounds["lower"])};
@@ -795,6 +819,9 @@ def range_visibility_javascript(
     range_bounds: dict[str, float] | None,
 ) -> str:
     """Show or hide both range lines without changing the plotted data."""
+    serialized_range = (
+        json.dumps(range_bounds) if range_bounds is not None else "null"
+    )
     all_bounds = list(data_bounds or ())
     if visible and range_bounds is not None:
         all_bounds.extend((range_bounds["lower"], range_bounds["upper"]))
@@ -811,8 +838,21 @@ def range_visibility_javascript(
         )
     return f"""
     (() => {{
+      window.__fluxuiRangePending ||= {{}};
+      const pending = window.__fluxuiRangePending[{chart_id}] || {{}};
+      pending.visible = {str(visible).lower()};
+      pending.dataBounds = {(
+          f"[{float(data_bounds[0])}, {float(data_bounds[1])}]"
+          if data_bounds is not None
+          else "null"
+      )};
+      if ({serialized_range}) {{
+        pending.bounds = {serialized_range};
+      }}
+      window.__fluxuiRangePending[{chart_id}] = pending;
       const chart = getElement({chart_id})?.chart;
       if (!chart || window.__fluxuiRangeChart !== chart) return;
+      delete window.__fluxuiRangePending[{chart_id}];
       window.__fluxuiRangeVisible = {str(visible).lower()};
       chart.setOption({{yAxis: {axis_option}}});
       for (const group of Object.values(window.__fluxuiRangeGroups || {{}})) {{

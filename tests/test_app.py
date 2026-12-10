@@ -433,6 +433,63 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertIn("yAxis:", script)
         self.assertNotIn("dataZoom", script)
 
+    def test_preinstall_updates_are_pending_for_latest_installer(self) -> None:
+        before_install = range_visibility_javascript(
+            42,
+            False,
+            (-1.0, 2.0),
+            {"lower": -5.0, "upper": 10.0},
+        )
+        installer = range_drag_javascript(
+            42,
+            {"lower": -25.0, "upper": 50.0},
+            (-10.0, 40.0),
+            True,
+        )
+        harness = f"""
+        global.window = global;
+        global.getElement = () => null;
+        {before_install}
+        const chart = {{
+          getOption: () => ({{yAxis: [{{min: -25, max: 50}}]}}),
+          convertToPixel: () => 10,
+          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
+            getRect: () => ({{x: 0, width: 200}})
+          }}}})}}),
+          getZr: () => ({{storage: {{getDisplayList: () => []}}}}),
+          setOption: () => {{}},
+          on: () => {{}},
+          isDisposed: () => false
+        }};
+        const component = {{$el: {{}}, chart}};
+        global.getElement = () => component;
+        global.getHtmlElement = () => ({{}});
+        global.ResizeObserver = class {{ observe() {{}} disconnect() {{}} }};
+        global.requestAnimationFrame = callback => {{ callback(); return 1; }};
+        global.cancelAnimationFrame = () => {{}};
+        global.performance = {{now: () => 1000}};
+        {installer}
+        console.log(JSON.stringify({{
+          visible: window.__fluxuiRangeVisible,
+          bounds: window.__fluxuiRangeBounds,
+          dataBounds: window.__fluxuiRangeDataBounds,
+          pending: window.__fluxuiRangePending[42] || null
+        }}));
+        """
+        result = subprocess.run(
+            ["node", "-"],
+            input=harness,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        state = json.loads(result.stdout)
+
+        self.assertFalse(state["visible"])
+        self.assertEqual(state["bounds"], {"lower": -5.0, "upper": 10.0})
+        self.assertEqual(state["dataBounds"], [-1.0, 2.0])
+        self.assertIsNone(state["pending"])
+
     def test_hidden_ranges_clear_axis_limits_without_data(self) -> None:
         visibility_script = range_visibility_javascript(
             42,
