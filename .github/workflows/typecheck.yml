@@ -32,7 +32,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install "git+https://github.com/imchugh/fluxcore.git@main"
+          python -m pip install "git+https://github.com/imchugh/fluxcore.git@79e92af776d6f737c0085c10550b614b371a86d9"
           python -m pip install -e '.[test,dev]'
 
       - name: Run Pyright

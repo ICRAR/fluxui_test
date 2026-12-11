@@ -51,11 +51,12 @@
 
 ## Validation
 
-Install `fluxcore` separately, then install this project's test and development
-extras. The test suite uses synthetic data:
+Install this project with its test and development extras. This also installs
+the fluxcore commit pinned in `pyproject.toml`. For editable fluxcore
+development, install an `../fluxcore` checkout at that same commit. The test
+suite uses synthetic data:
 
 ```bash
-python -m pip install -e ../fluxcore
 python -m pip install -e '.[test,dev]'
 python -m unittest discover -s tests
 ruff check .
