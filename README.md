@@ -28,6 +28,8 @@ gitclones/
     │   ├── controls.py       # left controls pane
     │   ├── config_pane.py    # bottom pane shell
     │   ├── config_editor.py  # bottom check editor behavior
+    │   ├── range_editor.py   # range-check row rendering
+    │   ├── exclusion_editor.py # date-exclusion row rendering
     │   ├── styles.py         # page-level CSS
     │   ├── provider.py       # FluxProvider Protocol
     │   ├── local_provider.py # fluxcore-backed local provider
