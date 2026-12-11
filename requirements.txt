@@ -1,8 +1,9 @@
-# Install this package (installs the pinned fluxcore commit from pyproject.toml):
-#   python -m pip install -e .
-#
-# Optional editable fluxcore development: check out the pinned commit first.
+# Install pinned fluxcore first (editable checkout), then this package:
 #   git -C ../fluxcore checkout 79e92af776d6f737c0085c10550b614b371a86d9
 #   python -m pip install -e ../fluxcore
+#   python -m pip install -e .
+#
+# Without a local checkout, install the pinned revision directly:
+#   python -m pip install "git+https://github.com/imchugh/fluxcore.git@79e92af776d6f737c0085c10550b614b371a86d9"
 #
 # Runtime dependencies are declared in pyproject.toml.

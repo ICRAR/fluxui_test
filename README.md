@@ -12,7 +12,7 @@ local-only: there is no login, git commit, review workflow or conflict warning.
 
 ```text
 gitclones/
-├── fluxcore/                     # dependency, pinned in pyproject.toml
+├── fluxcore/                     # dependency, installed separately at pinned commit
 ├── TERN-EP_flux_data_pipeline/   # TERN adapter/task runner (hosted mode only)
 ├── site_configs/                 # imchugh/site_configs clone (versioned)
 └── fluxui_test/                  # this package: code only, no data
@@ -64,19 +64,22 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-install fluxui_demo and its pinned dependencies
+install pinned fluxcore, then fluxui_demo
 ```bash
 python -m pip install --upgrade pip
+git -C ../fluxcore checkout 79e92af776d6f737c0085c10550b614b371a86d9
+python -m pip install -e ../fluxcore
 python -m pip install -e .
 ```
 
-The project installs fluxcore at the commit pinned in `pyproject.toml`. For
-local fluxcore development, replace the pinned install with an editable
-checkout at the same commit:
+The editable fluxcore checkout is installed separately, so installing or
+reinstalling `fluxui_demo` does not replace local fluxcore edits. If no local
+checkout is available, install the pinned revision directly before installing
+the project:
 
 ```bash
-git -C ../fluxcore checkout 79e92af776d6f737c0085c10550b614b371a86d9
-python -m pip install -e ../fluxcore
+python -m pip install "git+https://github.com/imchugh/fluxcore.git@79e92af776d6f737c0085c10550b614b371a86d9"
+python -m pip install -e .
 ```
 
 Adjust the checkout path if `fluxcore` is not beside this directory.
@@ -225,7 +228,7 @@ python -m unittest discover -s tests
 The tests cover the fake and local providers, viewer chart options, range-check
 editing and date-exclusion editing without requiring real data.
 GitHub Actions runs them on pull requests and pushes to any branch, using the
-fluxcore commit pinned in `pyproject.toml` and the workflows.
+fluxcore commit pinned in the workflows.
 
 ## Lint
 
