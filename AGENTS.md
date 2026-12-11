@@ -51,10 +51,12 @@
 
 ## Validation
 
-Install `fluxcore` separately, then install this project's test and development
-extras. The test suite uses synthetic data:
+Install the pinned fluxcore checkout separately, then install this project's
+test and development extras. Installing the project does not replace the
+editable fluxcore checkout. The test suite uses synthetic data:
 
 ```bash
+git -C ../fluxcore checkout 79e92af776d6f737c0085c10550b614b371a86d9
 python -m pip install -e ../fluxcore
 python -m pip install -e '.[test,dev]'
 python -m unittest discover -s tests
