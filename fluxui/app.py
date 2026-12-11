@@ -81,6 +81,7 @@ from .config_logic import (
     update_range_overrides as update_range_overrides,
 )
 from .config_pane import render_config_pane
+from .config_service import ConfigService
 from .controls import render_controls_pane
 from .provider import AppliedQCSummaryProvider, FluxProvider
 from .styles import VIEWER_STYLES
@@ -318,7 +319,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             config_editor.render(selected)
 
         def apply_ranges() -> None:
-            config_editor.apply(range_job_status)
+            config_service.apply(range_job_status)
 
         apply_ranges_button.on_click(apply_ranges)
 
@@ -502,6 +503,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             summary_table.update()
 
         config_editor.bind_refresh(refresh)
+        config_service = ConfigService(provider, site, state, refresh)
         var_select.on_value_change(lambda _event: refresh(rebuild_checks=True))
         start_date.on_value_change(lambda _event: refresh())
         end_date.on_value_change(lambda _event: refresh())

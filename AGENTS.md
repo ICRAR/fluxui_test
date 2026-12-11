@@ -6,8 +6,9 @@
   `fluxui/app.py` orchestrates the page and wires it to the `FluxProvider`
   protocol. Chart options, browser interactions, config logic, and pane
   rendering live in the dedicated modules beside it. `ConfigEditor` composes
-  the range and exclusion row modules for its bottom pane. Keep fluxcore and
-  filesystem processing in `LocalProvider`, not the UI.
+  the range and exclusion row modules for its bottom pane, while
+  `ConfigService` owns draft persistence and L2 job orchestration. Keep
+  fluxcore and filesystem processing in `LocalProvider`, not the UI.
 - When changing the provider contract, keep `LocalProvider`, `FakeProvider`,
   callers, and tests consistent. L2 runs are background jobs in the local
   provider, not pipeline tasks.

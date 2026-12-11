@@ -7,17 +7,9 @@ from typing import Any
 
 from nicegui import ui
 
-from .chart import (
-    provider_applied_qc_summary,
-    variable_metadata,
-)
 from .config_logic import (
     check_settings_differ,
-    range_draft_changes,
     selected_check_variables,
-    update_exclude_dates,
-    update_range_enabled,
-    update_range_overrides,
 )
 from .exclusion_editor import render_exclusion_rows
 from .provider import FluxProvider
@@ -55,93 +47,6 @@ class ConfigEditor:
     def bind_refresh(self, callback: Callable[..., None]) -> None:
         """Connect the page-level refresh callback."""
         self.refresh_callback = callback
-
-    def save_draft(self, job_status: Any) -> bool:
-        """Persist only the current Config pane drafts."""
-        try:
-            range_changes = range_draft_changes(self.state.range_drafts)
-            if not range_changes and not self.state.exclusion_drafts:
-                return True
-            config = self.provider.load_l2_config(self.site)
-            config = update_range_overrides(config, range_changes)
-            config = update_range_enabled(config, self.state.range_drafts)
-            config = update_exclude_dates(config, self.state.exclusion_drafts)
-            revision = self.provider.save_l2_config(
-                self.site, config, draft=True
-            )
-        except (OSError, TypeError, ValueError) as exc:
-            ui.notify(str(exc), type="warning")
-            return False
-
-        self.state.range_drafts.clear()
-        self.state.exclusion_drafts.clear()
-        self.state.resolved_config = self.provider.resolved_l2_config(self.site)
-        self.state.overrides = self.provider.load_l2_config(self.site)
-        job_status.set_text(f"Draft saved ({revision}).")
-        self.refresh_callback(rebuild_checks=True)
-        return True
-
-    def apply(self, job_status: Any) -> None:
-        """Save the draft, start L2, and refresh after a successful build."""
-        if not self.save_draft(job_status):
-            return
-        try:
-            job_id = self.provider.submit_run(self.site, "L2", "build")
-        except ValueError as exc:
-            ui.notify(f"Could not start L2 run: {exc}", type="negative")
-            return
-        job_status.set_text("L2 run queued.")
-
-        def poll_job() -> None:
-            try:
-                status = self.provider.job_status(job_id)
-            except ValueError as exc:
-                job_status.set_text(f"Could not read L2 job status: {exc}")
-                ui.notify("Could not read L2 job status.", type="negative")
-                return
-            if status["status"] in {"queued", "running"}:
-                job_status.set_text(f"L2 run {status['status']}...")
-                ui.timer(1.0, poll_job, once=True)
-                return
-            if status["status"] != "done":
-                job_status.set_text(
-                    f"L2 run failed: {status.get('error') or 'Unknown error'}"
-                )
-                ui.notify("L2 run failed; see job status.", type="negative")
-                return
-
-            try:
-                l2 = self.provider.open_dataset(self.site, "L2")
-            except (FileNotFoundError, ValueError) as exc:
-                job_status.set_text(f"Could not reload L2 data: {exc}")
-                ui.notify("L2 finished, but the dataset could not be reloaded.")
-                return
-            try:
-                l1 = self.provider.open_dataset(self.site, "L1")
-            except Exception:  # noqa: BLE001 - L1 overlay is optional
-                l1 = None
-
-            self.state.l2 = l2
-            self.state.l1 = l1
-            self.state.meta = variable_metadata(l2)
-            self.state.resolved_config = self.provider.resolved_l2_config(
-                self.site
-            )
-            self.state.applied_ranges = self.provider.applied_range_checks(
-                self.site
-            )
-            self.state.applied_exclusions = self.provider.applied_exclude_dates(
-                self.site
-            )
-            self.state.applied_summary = provider_applied_qc_summary(
-                self.provider, self.site
-            )
-            self.state.overrides = self.provider.load_l2_config(self.site)
-            self.refresh_callback(rebuild_checks=True)
-            job_status.set_text("L2 run complete; dataset refreshed.")
-            ui.notify("L2 checks applied.")
-
-        ui.timer(1.0, poll_job, once=True)
 
     def render(self, selected: str | list[str] | None) -> None:
         """Render all configured checks for the selected variable."""
