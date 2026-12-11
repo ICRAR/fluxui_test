@@ -7,9 +7,17 @@ without changing the UI.
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Protocol, TypedDict, runtime_checkable
 
 import xarray as xr
+
+
+class AppliedQCSummary(TypedDict):
+    """Checks and flag codes recorded for one specific L2 dataset."""
+
+    dataset_id: str
+    checks: dict[str, list[str]]
+    flag_codes: dict[str, int]
 
 
 def annual_subset(
@@ -23,7 +31,11 @@ def annual_subset(
 
 
 class FluxProvider(Protocol):
-    """The seam between the UI and the processing/storage layer."""
+    """The seam between the UI and the processing/storage layer.
+
+    Providers may additionally implement AppliedQCSummaryProvider; the UI
+    treats that as an optional capability so older providers still work.
+    """
 
     def list_sites(self) -> list[str]:
         """Return site names the user may open."""
@@ -75,4 +87,13 @@ class FluxProvider(Protocol):
 
     def export_nc(self, site: str, level: str, year: int) -> bytes:
         """Return a calendar year's NetCDF export, or raise if it has no records."""
+        ...
+
+
+@runtime_checkable
+class AppliedQCSummaryProvider(Protocol):
+    """Optional capability: per-check QC metadata for the built L2 dataset."""
+
+    def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+        """Return the checks and flag codes recorded for the built dataset."""
         ...

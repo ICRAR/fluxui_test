@@ -3,6 +3,7 @@
 import json
 import subprocess
 import unittest
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -13,20 +14,23 @@ from fluxui.app import (
     RANGE_GREEN,
     ChartOptions,
     build_chart_options,
+    build_qc_summary,
     chart_data_bounds,
     drag_edit_bounds,
     dragged_range_draft,
     effective_range_bounds,
     graph_range_bounds,
     needs_range_chart_refresh,
+    provider_applied_qc_summary,
     range_draft_has_bounds,
     range_drag_javascript,
     range_line_position_javascript,
     range_visibility_javascript,
     splitter_toggle_state,
-    summary_rows,
     variable_metadata,
 )
+from fluxui.fake_provider import FakeProvider
+from fluxui.provider import AppliedQCSummary, FluxProvider
 
 
 class TestSplitterToggleState(unittest.TestCase):
@@ -138,6 +142,73 @@ class TestChartAxisLimits(unittest.TestCase):
         options = self.chart(True, self.l1)
         # The visible range [-50, 100] receives 5% padding on each side.
         self.assert_axis_limits(options, -57.5, 107.5)
+        self.assertEqual(
+            options["series"][1]["data"],
+            [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
+        )
+
+    def test_overlay_bounds_use_declared_usable_codes(self) -> None:
+        """Declared corrected codes must decide overlay bounds, not code 10."""
+        l2 = self.l2.copy(deep=True)
+        l2["Fco2_QCFlag"].values[:] = [0, 11, 2, 2, 2, 2, 2]
+        l2["Fco2_QCFlag"].attrs.update(
+            {"flag_values": [0, 2, 11], "flag_meanings": "good range_check corrected"}
+        )
+        # Code 11 is corrected, so the -1000 L1 value is not rejected.
+        self.assertEqual(
+            chart_data_bounds(
+                l2,
+                self.l1,
+                ["Fco2"],
+                "2025-01-01",
+                "2025-01-01",
+                True,
+            ),
+            (-50.0, 100.0),
+        )
+
+    def test_flag_attrs_define_flagged_overlay(self) -> None:
+        """Declared QC codes, not hard-coded ones, decide overlay points."""
+        l2 = self.l2.copy(deep=True)
+        l2["Fco2_QCFlag"].values[:] = [0, 11, 2, 2, 2, 2, 2]
+        l2["Fco2_QCFlag"].attrs.update(
+            {"flag_values": [0, 2, 11], "flag_meanings": "good range_check corrected"}
+        )
+        options = build_chart_options(
+            l2,
+            self.l1,
+            variable_metadata(l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            True,
+        )
+        # Code 11 is corrected/usable, so only code 2 contributes overlay points.
+        self.assertEqual(
+            options["series"][1]["data"],
+            [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
+        )
+
+    def test_summary_codes_define_flagged_overlay_without_attrs(self) -> None:
+        """The summary's corrected code drives the overlay when attrs are absent."""
+        l2 = self.l2.copy(deep=True)
+        l2["Fco2_QCFlag"].values[:] = [0, 11, 2, 2, 2, 2, 2]
+        l2.attrs["qc_summary_id"] = "build-1"
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"missing": 1, "corrected": 11, "range_check": 2},
+        }
+        options = build_chart_options(
+            l2,
+            self.l1,
+            variable_metadata(l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            True,
+            applied=applied,
+        )
         self.assertEqual(
             options["series"][1]["data"],
             [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
@@ -668,6 +739,7 @@ class TestRangeCheckGraph(unittest.TestCase):
             ),
             (1.0, 2.0),
         )
+
         options = build_chart_options(
             self.l2,
             None,
@@ -762,18 +834,27 @@ class TestViewerDateRange(unittest.TestCase):
 
     def test_summary_excludes_next_midnight(self) -> None:
         self.assertEqual(
-            summary_rows(self.l2, ["Fco2"], "2025-01-01", "2025-01-02"),
-            [{"variable": "Fco2", "records": 3, "flagged": 1, "flagged_pct": "33.3%"}],
+            build_qc_summary(self.l2, ["Fco2"], "2025-01-01", "2025-01-02"),
+            ({"Fco2": 3}, [{
+                "id": "Fco2:total", "check": "Total", "variable": "Fco2",
+                "flagged": 1, "flagged_pct": "33.3%",
+            }]),
         )
         self.assertEqual(
-            summary_rows(self.l2, ["Fco2"], "2025-01-01", "2025-01-01"),
-            [{"variable": "Fco2", "records": 1, "flagged": 0, "flagged_pct": "0.0%"}],
+            build_qc_summary(self.l2, ["Fco2"], "2025-01-01", "2025-01-01"),
+            ({"Fco2": 1}, [{
+                "id": "Fco2:total", "check": "Total", "variable": "Fco2",
+                "flagged": 0, "flagged_pct": "0.0%",
+            }]),
         )
 
     def test_no_records_in_selected_range(self) -> None:
         self.assertEqual(
-            summary_rows(self.l2, ["Fco2"], "2025-01-04", "2025-01-04"),
-            [{"variable": "Fco2", "records": 0, "flagged": 0, "flagged_pct": "0%"}],
+            build_qc_summary(self.l2, ["Fco2"], "2025-01-04", "2025-01-04"),
+            ({"Fco2": 0}, [{
+                "id": "Fco2:total", "check": "Total", "variable": "Fco2",
+                "flagged": 0, "flagged_pct": "0%",
+            }]),
         )
         options = build_chart_options(
             self.l2,
@@ -787,6 +868,272 @@ class TestViewerDateRange(unittest.TestCase):
         self.assertNotIn("min", options["yAxis"])
         self.assertNotIn("max", options["yAxis"])
         self.assertEqual(options["series"][0]["data"], [])
+
+
+class TestOptionalSummaryCapability(unittest.TestCase):
+    """Per-check metadata is optional; older or failing providers still load."""
+
+    def test_provider_without_the_method_returns_no_summary(self) -> None:
+        """A provider implementing only the original contract is not rejected."""
+        class LegacyProvider:
+            """Implements the original FluxProvider contract only."""
+
+            def list_sites(self) -> list[str]:
+                return ["TestSite"]
+
+        provider = cast(FluxProvider, LegacyProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_provider_errors_in_summary_are_treated_as_unavailable(self) -> None:
+        """Malformed or unreadable metadata must not abort page setup."""
+        class BrokenProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise ValueError("invalid metadata")
+
+        provider = cast(FluxProvider, BrokenProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+        class UnreadableProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise OSError("unreadable metadata")
+
+        provider = cast(FluxProvider, UnreadableProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+        class MissingCodeProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise KeyError("range_check")
+
+        provider = cast(FluxProvider, MissingCodeProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+        class MalformedProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                raise TypeError("summary is not a mapping")
+
+        provider = cast(FluxProvider, MalformedProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_inconsistent_summary_is_treated_as_unavailable(self) -> None:
+        """A check without a recorded code would make build_qc_summary fail."""
+        class MismatchedProvider:
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                return {
+                    "dataset_id": "build-1",
+                    "checks": {"Fco2": ["range_check"]},
+                    "flag_codes": {"missing": 1, "corrected": 10},
+                }
+
+        provider = cast(FluxProvider, MismatchedProvider())
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_malformed_summary_is_treated_as_unavailable(self) -> None:
+        """Invalid shapes and codes are rejected before the UI consumes them."""
+        class SummaryProvider:
+            def __init__(self, summary: object) -> None:
+                self.summary = summary
+
+            def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+                return cast(AppliedQCSummary | None, self.summary)
+
+        for summary in (
+            [],
+            {"dataset_id": "build-1", "checks": {}, "flag_codes": {"corrected": 10}},
+            {
+                "dataset_id": "build-1",
+                "checks": {"Fco2": ["range_check"]},
+                "flag_codes": {"missing": 1, "corrected": 10, "range_check": "2"},
+            },
+            {
+                "dataset_id": "build-1",
+                "checks": {"Fco2": ["missing"]},
+                "flag_codes": {"missing": 1, "corrected": 10},
+            },
+        ):
+            with self.subTest(summary=summary):
+                provider = cast(FluxProvider, SummaryProvider(summary))
+                self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_supporting_provider_returns_its_summary(self) -> None:
+        """Summary metadata only exists once a run has recorded it."""
+        provider = FakeProvider()
+        self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+        provider.submit_run("TestSite")
+        summary = provider_applied_qc_summary(provider, "TestSite")
+        self.assertIsNotNone(summary)
+        assert summary is not None
+        self.assertIn("Fco2", summary["checks"])
+
+
+class TestCheckSummary(unittest.TestCase):
+    """Per-check counts attribute each record to its final recorded QC cause."""
+
+    def setUp(self) -> None:
+        # Codes cover usable data, missing, every applied check, and an
+        # unrecognised flag that should be reported as "Other QC flags".
+        self.dataset = xr.Dataset(
+            {
+                "Fco2": ("time", np.ones(7)),
+                "Fco2_QCFlag": ("time", [0, 10, 2, 6, 1, 23, 99]),
+            },
+            coords={"time": pd.date_range("2025-01-01", periods=7, freq="h")},
+            attrs={"qc_summary_id": "build-1"},
+        )
+        self.applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {
+                "Fco2": [
+                    "range_check", "exclude_dates", "dependency_check", "mad_filter"
+                ]
+            },
+            "flag_codes": {
+                "missing": 1, "range_check": 2, "exclude_dates": 6,
+                "corrected": 10, "dependency_check": 23, "mad_filter": 24,
+            },
+        }
+
+    def test_final_cause_counts_include_zero_missing_and_unknown_codes(self) -> None:
+        """Every applied check gets a row, including checks with no flags."""
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", self.applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [
+                ("Total", 5),
+                ("Range check", 1),
+                ("Date exclusions", 1),
+                ("Dependency check", 1),
+                ("MAD filter", 0),
+                ("Missing", 1),
+                ("Other QC flags", 1),
+            ],
+        )
+        self.assertEqual(rows[1]["flagged_pct"], "14.3%")
+        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+
+    def test_flag_attrs_take_precedence_over_summary_codes(self) -> None:
+        """The loaded QCFlag encoding outranks a stale summary code."""
+        dataset = self.dataset.copy(deep=True)
+        dataset["Fco2_QCFlag"].values[:] = [0, 11, 2, 0, 0, 0, 0]
+        dataset["Fco2_QCFlag"].attrs.update(
+            {"flag_values": [0, 2, 11], "flag_meanings": "good range_check corrected"}
+        )
+        stale: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"missing": 1, "corrected": 10, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2"], "2025-01-01", "2025-01-01", stale
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [("Total", 1), ("Range check", 1)],
+        )
+
+    def test_summary_corrected_code_is_used_without_attrs(self) -> None:
+        """Without flag attrs, the summary's corrected code defines usability."""
+        dataset = self.dataset.copy(deep=True)
+        dataset["Fco2_QCFlag"].values[:] = [0, 11, 2, 0, 0, 0, 0]
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"missing": 1, "corrected": 11, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [("Total", 1), ("Range check", 1)],
+        )
+
+    def test_unexpected_check_code_is_reported_as_unavailable(self) -> None:
+        """A malformed summary must not raise while indexing a missing code."""
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check", "flag_check"]},
+            "flag_codes": {"missing": 1, "corrected": 10, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [
+                ("Total", 5),
+                ("Range check", 1),
+                ("Flag check", "N/A"),
+                ("Missing", 1),
+                ("Other QC flags", 3),
+            ],
+        )
+
+    def test_absent_required_code_does_not_raise(self) -> None:
+        """An absent missing code must not break totals or other counts."""
+        applied: AppliedQCSummary = {
+            "dataset_id": "build-1",
+            "checks": {"Fco2": ["range_check"]},
+            "flag_codes": {"corrected": 10, "range_check": 2},
+        }
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+        )
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertEqual(
+            [(row["check"], row["flagged"]) for row in rows],
+            [
+                ("Total", 5),
+                ("Range check", 1),
+                ("Other QC flags", 4),
+            ],
+        )
+
+    def test_missing_or_mismatched_metadata_shows_only_total(self) -> None:
+        """Metadata from another build must not describe the loaded dataset."""
+        mismatched: AppliedQCSummary = {**self.applied, "dataset_id": "another-build"}
+        for applied in (None, mismatched):
+            with self.subTest(applied=applied):
+                _, rows = build_qc_summary(
+                    self.dataset, ["Fco2"], "2025-01-01", "2025-01-01", applied
+                )
+                self.assertEqual(
+                    [(row["check"], row["flagged"]) for row in rows], [("Total", 5)]
+                )
+
+    def test_missing_flags_are_not_reported_as_zero(self) -> None:
+        """Without a QC flag variable, counts are unknown rather than zero."""
+        dataset = self.dataset.drop_vars("Fco2_QCFlag")
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2"], "2025-01-01", "2025-01-01", self.applied
+        )
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(counts, {"Fco2": 7})
+        self.assertTrue(all(row["flagged"] == "N/A" for row in rows))
+
+    def test_empty_range_keeps_applied_check_rows(self) -> None:
+        """A range with no records still lists each applied check at zero."""
+        counts, rows = build_qc_summary(
+            self.dataset, ["Fco2"], "2025-01-02", "2025-01-02", self.applied
+        )
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(counts, {"Fco2": 0})
+        self.assertTrue(all(row["flagged"] == 0 for row in rows))
+
+    def test_record_counts_remain_per_variable(self) -> None:
+        """Counts are keyed per variable so multi-variable rows stay distinct."""
+        dataset = self.dataset.assign(Fe=("time", np.ones(7)))
+        counts, rows = build_qc_summary(
+            dataset, ["Fco2", "Fe"], "2025-01-01", "2025-01-01", self.applied
+        )
+        self.assertEqual(counts, {"Fco2": 7, "Fe": 7})
+        self.assertEqual(rows[-1]["check"], "Fe: Total")
+        self.assertEqual(rows[-1]["flagged"], "N/A")
 
 
 if __name__ == "__main__":

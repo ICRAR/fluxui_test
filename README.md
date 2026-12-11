@@ -174,15 +174,41 @@ The current viewer provides:
   the displayed QC-flagged L1 values
 - compact start/end date inputs with on-demand calendar pickers
 - an optional rejected-value overlay from L1
-- a QC-flag summary for the selected date range
+- a QC-flag summary with the selected range's record count and a breakdown by
+  applied check
 - effective L2 checks with read-only fluxcore range defaults, editable
   site-specific range overrides, editable date-exclusion windows, and draggable
-  green range-check bounds that can be toggled on and off
+  green range-check bounds that can be toggled on and off; each range check and
+  exclusion window can be enabled or disabled independently
 - draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 
 Other QC editing features, Revert and export remain future implementation
 chunks.
+
+Checks without an enabled setting are enabled by default. Disabling a check
+retains its bounds and comments for later use; it takes effect when the L2
+dataset is rebuilt. Other enabled checks can still flag the same records.
+The working YAML stores a disabled range as `range_check_enabled: false` on
+the variable and a disabled date window as `enabled: false` on that window.
+These are fluxui extensions, not fields accepted by fluxcore's standalone YAML
+loader; use the fluxui provider to process configurations containing them.
+`prepare_l2.py` still uses the operational configuration, not the UI draft.
+
+The QC summary counts each record under its final recorded QC cause. If
+multiple checks flag a record, a later check can overwrite an earlier cause;
+the per-check counts are not counts of every matching check. Date-exclusion
+windows share one QC code and are grouped in one row. Missing and other QC
+flags are reported separately when present. Older datasets without recorded
+applied-check details, or datasets whose metadata is invalid, show only the
+total until L2 is rebuilt. A provider summary is invalid when its shape or
+types are wrong, or when an applied check has no recorded flag code. Usable QC
+codes come from the dataset's `flag_values`/`flag_meanings` attributes, falling
+back to the recorded summary and then to the built-in defaults.
+
+Per-check details come from the optional `AppliedQCSummaryProvider`
+capability. A provider that implements only the original `FluxProvider`
+contract still works; the summary then shows the total only.
 
 ## Tests
 

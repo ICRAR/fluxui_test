@@ -18,16 +18,23 @@ import json
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import date, datetime
-from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import numpy as np
 import pandas as pd
 import xarray as xr
 from nicegui import ui
 
-from .provider import FluxProvider
+from .provider import AppliedQCSummary, AppliedQCSummaryProvider, FluxProvider
 
-GOOD_CODES = (0, 10)
+FALLBACK_GOOD_CODES = (0, 10)
+CHECK_LABELS = {
+    "range_check": "Range check",
+    "exclude_dates": "Date exclusions",
+    "flag_check": "Flag check",
+    "dependency_check": "Dependency check",
+    "mad_filter": "MAD filter",
+}
 SILVER = "#C4BBAF"
 TAUPE = "#A5978B"
 MAUVE_BARK = "#5C4742"
@@ -137,6 +144,25 @@ def update_range_overrides(
     return updated
 
 
+def update_range_enabled(
+    config: dict[str, Any], drafts: dict[str, dict[str, Any]]
+) -> dict[str, Any]:
+    """Keep the range switch independent of the site's bounds override."""
+    updated = deepcopy(config)
+    for variable, draft in drafts.items():
+        if "enabled" not in draft:
+            continue
+        if draft["enabled"]:
+            spec = updated.get(variable)
+            if spec is not None:
+                spec.pop("range_check_enabled", None)
+                if not spec:
+                    updated.pop(variable)
+        else:
+            updated.setdefault(variable, {})["range_check_enabled"] = False
+    return updated
+
+
 def update_exclude_dates(
     config: dict[str, Any],
     changes: dict[str, list[dict[str, Any]]],
@@ -152,7 +178,7 @@ def update_exclude_dates(
                     updated.pop(variable)
             continue
 
-        normalized: list[dict[str, str | None]] = []
+        normalized: list[dict[str, str | bool | None]] = []
         for index, window in enumerate(windows, start=1):
             bounds: dict[str, datetime | None] = {}
             for name in ("start", "end"):
@@ -184,13 +210,14 @@ def update_exclude_dates(
                     )
 
             comment = str(window.get("comment") or "").strip() or None
-            normalized.append(
-                {
-                    "start": start.isoformat(sep=" ") if start is not None else None,
-                    "end": end.isoformat(sep=" ") if end is not None else None,
-                    "comment": comment,
-                }
-            )
+            result: dict[str, str | bool | None] = {
+                "start": start.isoformat(sep=" ") if start is not None else None,
+                "end": end.isoformat(sep=" ") if end is not None else None,
+                "comment": comment,
+            }
+            if not window.get("enabled", True):
+                result["enabled"] = False
+            normalized.append(result)
 
         updated.setdefault(variable, {})["exclude_dates"] = normalized
     return updated
@@ -230,6 +257,7 @@ def _exclusion_windows_signature(
             _normalized_exclusion_bound(window.get("end")),
         )
         for window in windows
+        if window.get("enabled", True)
     }
 
 
@@ -334,6 +362,52 @@ def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
     end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
     times = pd.DatetimeIndex(ds["time"].to_numpy())
     return ds.isel(time=(times >= start_ts) & (times < end_ts))
+
+
+def _flag_codes_from_attrs(flag: xr.DataArray) -> dict[str, int] | None:
+    """Return the name-to-code map declared on a QC flag variable."""
+    values = flag.attrs.get("flag_values")
+    meanings = flag.attrs.get("flag_meanings")
+    if not isinstance(meanings, str) or not isinstance(
+        values, (list, tuple, np.ndarray)
+    ):
+        return None
+    names = meanings.split()
+    try:
+        if len(names) != len(values):
+            return None
+        if any(
+            isinstance(value, bool)
+            or not isinstance(value, (int, np.integer))
+            for value in values
+        ):
+            return None
+        return {name: int(value) for name, value in zip(names, values, strict=True)}
+    except TypeError:
+        return None
+
+
+def _qc_code_map(
+    flag: xr.DataArray | None, applied: AppliedQCSummary | None
+) -> dict[str, int]:
+    """Return declared flag codes, filled in by the provider summary."""
+    codes: dict[str, int] = {}
+    if flag is not None:
+        declared = _flag_codes_from_attrs(flag)
+        if declared is not None:
+            codes.update(declared)
+    if applied is not None:
+        for name, code in applied["flag_codes"].items():
+            codes.setdefault(name, code)
+    return codes
+
+
+def _good_codes(codes: dict[str, int]) -> tuple[int, ...]:
+    """Return usable QC codes, preferring the dataset's corrected code."""
+    corrected = codes.get("corrected")
+    if corrected is not None:
+        return (codes.get("good", 0), corrected)
+    return FALLBACK_GOOD_CODES
 
 
 def splitter_toggle_state(
@@ -888,6 +962,8 @@ def chart_data_bounds(
     start: str,
     end: str,
     show_flagged: bool,
+    *,
+    applied: AppliedQCSummary | None = None,
 ) -> tuple[float, float] | None:
     """Return finite selected-series bounds without range-check values."""
     finite: list[float] = []
@@ -908,8 +984,9 @@ def chart_data_bounds(
             or flag_name not in l2_sub
         ):
             continue
-        flags = np.asarray(l2_sub[flag_name].to_numpy(), dtype=int)
-        rejected = ~np.isin(flags, GOOD_CODES)
+        flag_da = l2_sub[flag_name]
+        flags = np.asarray(flag_da.to_numpy(), dtype=int)
+        rejected = ~np.isin(flags, _good_codes(_qc_code_map(flag_da, applied)))
         aligned_l1 = l1_sub[name].reindex(time=l2_sub["time"])
         overlay = np.asarray(aligned_l1.to_numpy(), dtype=float)[rejected]
         usable_overlay = overlay[np.isfinite(overlay)]
@@ -929,10 +1006,14 @@ def build_chart_options(
     start: str,
     end: str,
     show_flagged: bool,
+    *,
+    applied: AppliedQCSummary | None = None,
     range_bounds: dict[str, float] | None = None,
     range_visible: bool = True,
 ) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
+    if applied is not None and l2.attrs.get("qc_summary_id") != applied["dataset_id"]:
+        applied = None
     l2_sub = _select_date_range(l2, start, end)
     l1_sub = _select_date_range(l1, start, end) if l1 is not None else None
 
@@ -976,8 +1057,9 @@ def build_chart_options(
             and name in l1_sub
             and flag_name in l2_sub
         ):
-            flags = np.asarray(l2_sub[flag_name].to_numpy(), dtype=int)
-            bad = ~np.isin(flags, GOOD_CODES)
+            flag_da = l2_sub[flag_name]
+            flags = np.asarray(flag_da.to_numpy(), dtype=int)
+            bad = ~np.isin(flags, _good_codes(_qc_code_map(flag_da, applied)))
             if bad.any():
                 # Match flags to L1 values by timestamp, not array position.
                 aligned_l1 = l1_sub[name].reindex(time=l2_sub["time"])
@@ -1084,35 +1166,139 @@ def build_chart_options(
     return options
 
 
-def summary_rows(
+def _validate_applied_qc_summary(value: object) -> AppliedQCSummary | None:
+    """Return a summary only when its checks and flag codes are consistent."""
+    if not isinstance(value, dict):
+        return None
+    dataset_id = value.get("dataset_id")
+    checks = value.get("checks")
+    flag_codes = value.get("flag_codes")
+    if (
+        not isinstance(dataset_id, str)
+        or not dataset_id
+        or not isinstance(checks, dict)
+        or not isinstance(flag_codes, dict)
+        or any(
+            not isinstance(key, str) or type(code) is not int
+            for key, code in flag_codes.items()
+        )
+        or "missing" not in flag_codes
+        or "corrected" not in flag_codes
+        or 0 in flag_codes.values()
+        or len(flag_codes) != len(set(flag_codes.values()))
+        or any(
+            not isinstance(variable, str)
+            or not isinstance(names, list)
+            or any(
+                not isinstance(name, str)
+                or name not in flag_codes
+                or name in {"missing", "corrected"}
+                for name in names
+            )
+            or len(names) != len(set(names))
+            for variable, names in checks.items()
+        )
+    ):
+        return None
+    return cast(AppliedQCSummary, value)
+
+
+def provider_applied_qc_summary(
+    provider: FluxProvider, site: str
+) -> AppliedQCSummary | None:
+    """Return applied QC metadata, or None when unavailable or unsupported."""
+    if not isinstance(provider, AppliedQCSummaryProvider):
+        return None
+    try:
+        summary = provider.applied_qc_summary(site)
+    except (OSError, ValueError, TypeError, KeyError):
+        # Summary details are optional: malformed or unreadable metadata must
+        # not prevent the dataset from loading.
+        return None
+    return _validate_applied_qc_summary(summary)
+
+
+def build_qc_summary(
     l2: xr.Dataset,
     names: list[str],
     start: str,
     end: str,
-) -> list[dict[str, int | str]]:
-    """QC summary for the selected variables and date range."""
+    applied: AppliedQCSummary | None = None,
+) -> tuple[dict[str, int], list[dict[str, int | str]]]:
+    """Return record counts and final QC causes for the selected variables."""
     sub = _select_date_range(l2, start, end)
-    rows = []
-    for name in names:
-        flag_name = f"{name}_QCFlag"
-        if flag_name in sub:
-            flags = np.asarray(sub[flag_name].to_numpy(), dtype=int)
-            n_records = flags.size
-            n_flagged = int((~np.isin(flags, GOOD_CODES)).sum())
-        else:
-            n_records = sub.sizes["time"]
-            n_flagged = 0
+    record_counts: dict[str, int] = {}
+    rows: list[dict[str, int | str]] = []
+    if applied is not None and l2.attrs.get("qc_summary_id") != applied["dataset_id"]:
+        applied = None
+
+    def append_row(
+        name: str, check: str, label: str, count: int | None, n_records: int
+    ) -> None:
         rows.append(
             {
+                "id": f"{name}:{check}",
                 "variable": name,
-                "records": n_records,
-                "flagged": n_flagged,
-                "flagged_pct": f"{100 * n_flagged / n_records:.1f}%"
+                "check": f"{name}: {label}" if len(names) > 1 else label,
+                "flagged": count if count is not None else "N/A",
+                "flagged_pct": "N/A"
+                if count is None
+                else f"{100 * count / n_records:.1f}%"
                 if n_records
                 else "0%",
             }
         )
-    return rows
+
+    for name in names:
+        flag_name = f"{name}_QCFlag"
+        flag_da = sub[flag_name] if flag_name in sub else None
+        flags = (
+            np.asarray(flag_da.to_numpy(), dtype=int) if flag_da is not None else None
+        )
+        n_records = flags.size if flags is not None else sub.sizes["time"]
+        record_counts[name] = n_records
+
+        codes = _qc_code_map(flag_da, applied)
+        good_codes = _good_codes(codes)
+        append_row(
+            name,
+            "total",
+            "Total",
+            int((~np.isin(flags, good_codes)).sum()) if flags is not None else None,
+            n_records,
+        )
+        if applied is None:
+            continue
+
+        checks = applied["checks"].get(name, [])
+        check_codes = [(check, codes.get(check)) for check in checks]
+        for check, code in check_codes:
+            count = (
+                int((flags == code).sum())
+                if flags is not None and code is not None
+                else None
+            )
+            append_row(
+                name,
+                check,
+                CHECK_LABELS.get(check, check.replace("_", " ").capitalize()),
+                count,
+                n_records,
+            )
+        if flags is not None:
+            missing_code = codes.get("missing")
+            if missing_code is not None:
+                missing = int((flags == missing_code).sum())
+                if missing:
+                    append_row(name, "missing", "Missing", missing, n_records)
+            attributed_codes = [*good_codes]
+            if missing_code is not None:
+                attributed_codes.append(missing_code)
+            attributed_codes.extend(code for _, code in check_codes if code is not None)
+            other = int((~np.isin(flags, attributed_codes)).sum())
+            if other:
+                append_row(name, "other", "Other QC flags", other, n_records)
+    return record_counts, rows
 
 
 def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> None:
@@ -1147,6 +1333,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             l1 = None
 
         meta = variable_metadata(l2)
+        summary_supported = isinstance(provider, AppliedQCSummaryProvider)
         times = pd.to_datetime(l2["time"].values)
         min_date = times.min().date().isoformat()
         max_date = times.max().date().isoformat()
@@ -1323,10 +1510,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 width: 32px;
                 min-width: 32px;
               }
-              .compact-check-group .q-card > .row:first-child {
+              .compact-check-group .q-card > .row:nth-child(2) {
                 padding-left: 32px;
               }
-              .compact-check-group .q-card > div:first-child {
+              .compact-check-group .q-card > div:nth-child(2) {
                 padding-left: 32px;
                 min-width: 0;
                 overflow: hidden;
@@ -1429,17 +1616,18 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         ui.label("QC summary for the selected range").classes(
                             "text-sm font-semibold"
                         )
+                        summary_records = ui.label().classes("text-xs text-gray-600")
+                        ui.label(
+                            "Counts show the final recorded QC cause; "
+                            "date exclusions are grouped."
+                        ).classes("text-xs text-gray-600")
+                        summary_status = ui.label().classes("text-xs text-gray-600")
                         summary_table = ui.table(
                             columns=[
                                 {
-                                    "name": "variable",
-                                    "label": "Variable",
-                                    "field": "variable",
-                                },
-                                {
-                                    "name": "records",
-                                    "label": "Records",
-                                    "field": "records",
+                                    "name": "check",
+                                    "label": "Check",
+                                    "field": "check",
                                 },
                                 {
                                     "name": "flagged",
@@ -1453,7 +1641,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 },
                             ],
                             rows=[],
-                            row_key="variable",
+                            row_key="id",
                         ).props(
                             'table-header-class="bg-grey-2 text-grey-8" '
                             "dense flat"
@@ -1563,6 +1751,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         resolved_config = provider.resolved_l2_config(site)
         applied_ranges = provider.applied_range_checks(site)
         applied_exclusions = provider.applied_exclude_dates(site)
+        applied_summary = provider_applied_qc_summary(provider, site)
         range_drafts: dict[str, dict[str, Any]] = {}
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
         range_visibility: dict[str, bool] = {}
@@ -1585,8 +1774,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             overrides = provider.load_l2_config(site)
             variables = selected_check_variables(selected)
             grid_style = (
-                "min-width: max(100%, 1080px); display: grid; "
-                "grid-template-columns: 207px minmax(36rem, 1fr) 160px 100px; "
+                "min-width: max(100%, 1200px); display: grid; "
+                "grid-template-columns: 72px 175px minmax(36rem, 1fr) 160px 100px; "
                 "align-items: center; column-gap: 8px;"
             )
 
@@ -1615,6 +1804,15 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         current_range = (overrides.get(variable) or {}).get(
                             "range_check"
                         )
+                range_enabled = (
+                    draft_range.get("enabled", True)
+                    if draft_range is not None
+                    else (overrides.get(variable) or {}).get(
+                        "range_check_enabled", True
+                    )
+                )
+                if not range_enabled:
+                    current_range = None
 
                 draft_windows = exclusion_drafts.get(variable)
                 if draft_windows is not None:
@@ -1679,6 +1877,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     )
 
                 state: dict[str, Any] = {"use_default": use_default}
+                enabled = (
+                    draft.get("enabled", True)
+                    if draft is not None
+                    else (overrides.get(variable) or {}).get(
+                        "range_check_enabled", True
+                    )
+                )
                 range_help = (
                     "Flags values below the lower bound or above the "
                     "upper bound. Values equal to either bound are retained."
@@ -1702,6 +1907,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     f"{grid_style} min-width: 0; width: 100%; "
                     "padding-left: 12px;"
                 ):
+                    enabled_checkbox = ui.checkbox(value=enabled).props(
+                        f'aria-label="Enable range check for {variable}"'
+                    )
+                    enabled_checkbox.tooltip(
+                        "Enable or disable this range check on the next L2 run."
+                    )
                     with ui.row().classes("items-center no-wrap gap-1"):
                         ui.label("Range check").classes("text-sm whitespace-nowrap")
                         add_help_button(
@@ -1760,6 +1971,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "lower": lower,
                             "upper": upper,
                             "edited_bound": bound,
+                            "enabled": enabled_checkbox.value,
                         }
                         update_group_caption()
                         if not range_draft_has_bounds(range_drafts[variable_name]):
@@ -1806,6 +2018,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     start,
                                     end,
                                     bool(show_flagged.value),
+                                    applied=applied_summary,
                                 ),
                                 range_visibility.get(variable_name, True),
                             )
@@ -1821,6 +2034,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "use_default": row_state["use_default"],
                             "lower": lower,
                             "upper": upper,
+                            "enabled": enabled_checkbox.value,
                         }
                         update_group_caption()
                         refresh()
@@ -1837,6 +2051,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     upper_input.on_value_change(
                         lambda event: persist_input_change(event, "upper")
                     )
+                    enabled_checkbox.on_value_change(lambda _event: persist_draft())
 
                     with ui.row().classes("items-center no-wrap gap-1"):
                         lines_visible = range_visibility.get(variable, True)
@@ -1879,6 +2094,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     start,
                                     end,
                                     bool(show_flagged.value),
+                                    applied=applied_summary,
                                 )
                                 bounds = graph_range_bounds(
                                     variable_name,
@@ -1921,6 +2137,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     "use_default": False,
                                     "lower": lower.value,
                                     "upper": upper.value,
+                                    "enabled": enabled_checkbox.value,
                                 }
                                 update_group_caption()
                                 refresh()
@@ -2028,6 +2245,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "start": item["start"].value,
                             "end": item["end"].value,
                             "comment": item["comment"].value,
+                            "enabled": item["enabled"].value,
                         }
                         for item in controls
                     ]
@@ -2040,7 +2258,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 ) -> None:
                     persist_exclusion_draft(variable_name, widgets)
                     exclusion_drafts[variable_name].append(
-                        {"start": "", "end": "", "comment": ""}
+                        {"start": "", "end": "", "comment": "", "enabled": True}
                     )
                     render_checks(var_select.value or [])
 
@@ -2049,6 +2267,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"{grid_style} min-width: 0; width: 100%; "
                         "padding-left: 12px;"
                     ):
+                        ui.label("")
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -2075,6 +2294,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         f"{grid_style} min-width: 0; width: 100%; "
                         "padding-left: 12px;"
                     ):
+                        enabled_checkbox = ui.checkbox(
+                            value=window.get("enabled", True)
+                        ).props(
+                            f'aria-label="Enable exclusion window '
+                            f'{window_index + 1} for {variable}"'
+                        )
+                        enabled_checkbox.tooltip(
+                            "Enable or disable this exclusion window "
+                            "on the next L2 run."
+                        )
                         with ui.row().classes("items-center no-wrap gap-1"):
                             ui.label("Date exclusions").classes(
                                 "text-sm whitespace-nowrap"
@@ -2130,6 +2359,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 "start": start_input,
                                 "end": end_input,
                                 "comment": comment_input,
+                                "enabled": enabled_checkbox,
                             }
                             window_widgets.append(controls)
                             start_input.on_value_change(persist_exclusion_change)
@@ -2137,6 +2367,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             comment_input.on_value_change(
                                 persist_exclusion_change
                             )
+                            enabled_checkbox.on_value_change(persist_exclusion_change)
 
                             def remove_exclusion_window(
                                 _event: Any,
@@ -2163,7 +2394,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 else:
                     table_frame = ui.column().classes(
                         "w-full flex-1 min-h-0 gap-0 overflow-visible"
-                    ).style("min-width: max(100%, 1080px);")
+                    ).style("min-width: max(100%, 1200px);")
                     with table_frame:
                         with ui.row().classes(
                             "w-full items-center shrink-0"
@@ -2173,6 +2404,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             f"border-bottom: 1px solid {MAUVE_BARK}; "
                             f"color: {MAUVE_BARK};"
                         ):
+                            ui.label("Enabled").classes("text-xs font-semibold")
                             ui.label("Type").classes("text-xs font-semibold")
                             ui.label("Settings").classes("text-xs font-semibold")
                             ui.label("Source").classes("text-xs font-semibold")
@@ -2181,7 +2413,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         checks_scroll = ui.column().classes(
                             "w-full flex-1 min-h-0 gap-0 overflow-y-auto "
                             "overflow-x-hidden"
-                        ).style("min-width: max(100%, 1080px);")
+                        ).style("min-width: max(100%, 1200px);")
                         with checks_scroll:
                             for variable in variables:
                                 fields = resolved_config.get(variable, {}).get(
@@ -2257,7 +2489,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 ).classes(
                                     "w-full compact-check-group relative"
                                 ).style(
-                                    "min-width: max(100%, 1080px); "
+                                    "min-width: max(100%, 1200px); "
                                     f"background: color-mix(in srgb, {SILVER} "
                                     "18%, white); "
                                     "border: 0; border-radius: 0;"
@@ -2284,6 +2516,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     return True
                 config = provider.load_l2_config(site)
                 config = update_range_overrides(config, range_changes)
+                config = update_range_enabled(config, range_drafts)
                 config = update_exclude_dates(config, exclusion_drafts)
                 revision = provider.save_l2_config(site, config, draft=True)
             except (OSError, TypeError, ValueError) as exc:
@@ -2310,7 +2543,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
             def poll_job() -> None:
                 nonlocal l1, l2, meta, resolved_config
-                nonlocal applied_ranges, applied_exclusions
+                nonlocal applied_ranges, applied_exclusions, applied_summary
                 try:
                     status = provider.job_status(job_id)
                 except ValueError as exc:
@@ -2342,6 +2575,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 resolved_config = provider.resolved_l2_config(site)
                 applied_ranges = provider.applied_range_checks(site)
                 applied_exclusions = provider.applied_exclude_dates(site)
+                applied_summary = provider_applied_qc_summary(provider, site)
                 refresh(rebuild_checks=True)
                 range_job_status.set_text("L2 run complete; dataset refreshed.")
                 ui.notify("L2 checks applied.")
@@ -2382,6 +2616,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 start,
                 end,
                 bool(show_flagged.value),
+                applied=applied_summary,
             )
             options = build_chart_options(
                 l2,
@@ -2391,6 +2626,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 start,
                 end,
                 bool(show_flagged.value),
+                applied=applied_summary,
                 range_bounds=range_bounds,
                 range_visible=range_visibility.get(variable, True),
             )
@@ -2458,6 +2694,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     range_drafts[variable] = {
                         "use_default": False,
                         **draft_bounds,
+                        "enabled": range_drafts.get(variable, {}).get(
+                            "enabled", True
+                        ),
                     }
                     render_checks([variable])
                     ui.run_javascript(
@@ -2492,7 +2731,31 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     "window.__fluxuiRangeObserver = undefined;"
                 )
 
-            summary_table.rows = summary_rows(l2, [variable], start, end)
+            summary_available = (
+                applied_summary is not None
+                and l2.attrs.get("qc_summary_id") == applied_summary["dataset_id"]
+            )
+            if not summary_supported:
+                summary_status.set_text(
+                    "This provider does not report per-check QC details; "
+                    "showing the total only."
+                )
+            elif not summary_available:
+                summary_status.set_text(
+                    "Applied-check details unavailable or invalid for this "
+                    "dataset. Run L2 to record them."
+                )
+            elif f"{variable}_QCFlag" not in l2:
+                summary_status.set_text("QC flags are unavailable for this variable.")
+            else:
+                summary_status.set_text("")
+            record_counts, rows = build_qc_summary(
+                l2, [variable], start, end, applied_summary
+            )
+            summary_records.set_text(
+                f"Records in selected range: {record_counts[variable]}"
+            )
+            summary_table.rows = rows
             summary_table.update()
 
         var_select.on_value_change(lambda _event: refresh(rebuild_checks=True))

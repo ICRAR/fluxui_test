@@ -8,6 +8,7 @@ from fluxui.app import (
     range_draft_changes,
     selected_check_variables,
     update_exclude_dates,
+    update_range_enabled,
     update_range_overrides,
 )
 
@@ -95,6 +96,14 @@ class TestAppliedCheckComparison(unittest.TestCase):
         )
         self.assertFalse(check_settings_differ(None, [], None, []))
 
+    def test_disabled_windows_do_not_affect_applied_comparison(self) -> None:
+        """A disabled window is not part of the effective check behavior."""
+        disabled = {"start": "2025-01-01", "end": None, "enabled": False}
+        self.assertFalse(check_settings_differ(None, [disabled], None, []))
+        self.assertTrue(
+            check_settings_differ(None, [{**disabled, "enabled": True}], None, [])
+        )
+
 
 class TestRangeEditorSelection(unittest.TestCase):
     def test_selected_variables_are_shown_even_without_existing_checks(self) -> None:
@@ -122,6 +131,19 @@ class TestRangeEditorSelection(unittest.TestCase):
 
 
 class TestRangeOverrideUpdates(unittest.TestCase):
+    def test_range_switch_is_independent_of_bounds_override(self) -> None:
+        """Disabling keeps any site bounds; enabling removes only the switch."""
+        config = {"Fco2": {"dependency_check": ["Ta_2m"]}}
+        disabled = update_range_enabled(config, {"Fco2": {"enabled": False}})
+        self.assertEqual(
+            disabled,
+            {"Fco2": {"dependency_check": ["Ta_2m"], "range_check_enabled": False}},
+        )
+        self.assertEqual(
+            update_range_enabled(disabled, {"Fco2": {"enabled": True}}), config
+        )
+        self.assertNotIn("range_check_enabled", config["Fco2"])
+
     def test_override_inherited_range_without_mutating_original(self) -> None:
         config = {"Fco2": {"dependency_check": ["Ta_2m"]}}
         updated = update_range_overrides(
@@ -163,6 +185,21 @@ class TestRangeOverrideUpdates(unittest.TestCase):
 
 
 class TestExcludeDateUpdates(unittest.TestCase):
+    def test_disabled_windows_keep_their_settings(self) -> None:
+        """Disabling a window preserves its bounds and comment for later reuse."""
+        updated = update_exclude_dates(
+            {},
+            {"Fco2": [{"start": "2025-01-01", "comment": "bad", "enabled": False}]},
+        )
+        window = updated["Fco2"]["exclude_dates"][0]
+        self.assertEqual(window["start"], "2025-01-01 00:00:00")
+        self.assertEqual(window["comment"], "bad")
+        self.assertIs(window["enabled"], False)
+        enabled = update_exclude_dates(
+            updated, {"Fco2": [{**window, "enabled": True}]}
+        )
+        self.assertNotIn("enabled", enabled["Fco2"]["exclude_dates"][0])
+
     def test_add_multiple_windows_and_normalize_optional_comments(self) -> None:
         config = {"Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}}
 

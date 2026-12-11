@@ -27,23 +27,100 @@ from fluxcore import (
     build_runtime_config,
     build_site_metadata_from_file,
     load_dependency_defaults,
-    load_qc_config,
     load_range_defaults,
     resolve_qc_config,
     validate_L1_config_structure,
 )
+from fluxcore.infrastructure.file_io import read_yml
 
 # apply_qc is not part of fluxcore's public API. The demo provider uses it
 # directly because fluxcore exposes no public in-memory L2 entry point.
-from fluxcore.orchestration.qc_pipeline import apply_qc
-from fluxcore.services.metadata.qc_config_schema import SiteQCConfig
+from fluxcore.orchestration.qc_pipeline import QC_FLAG_CODES, apply_qc
+from fluxcore.services.metadata.qc_config_schema import QCConfigSchema, SiteQCConfig
 from ruamel.yaml import YAML
 
-from .provider import annual_subset
+from .provider import AppliedQCSummary, annual_subset
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
-GOOD_CODES = (0, 10)
+
+
+def _load_ui_qc_config(
+    site: str, config_dir: Path
+) -> tuple[SiteQCConfig, dict[str, bool], dict[str, list[bool]]]:
+    """Validate UI switches separately from fluxcore's strict QC schema.
+
+    This duplicates fluxcore.load_qc_config's loading and validation. If
+    enable/disable support remains, consider adding it to that loader instead.
+    """
+    path = config_dir / f"{site}.yml"
+    if not path.exists():
+        return SiteQCConfig(site_name=site, variables={}), {}, {}
+    data = read_yml(file_path=path, enforce_unique_keys=True) or {}
+    range_enabled: dict[str, bool] = {}
+    exclusions_enabled: dict[str, list[bool]] = {}
+    variables = data.get("variables")
+    if isinstance(variables, dict):
+        for variable, spec in variables.items():
+            if not isinstance(spec, dict):
+                continue
+            enabled = spec.pop("range_check_enabled", True)
+            if not isinstance(enabled, bool):
+                raise ValueError(f"{variable}: range_check_enabled must be a boolean")
+            range_enabled[variable] = enabled
+            windows = spec.get("exclude_dates")
+            if isinstance(windows, list):
+                switches = []
+                for window in windows:
+                    if not isinstance(window, dict):
+                        switches.append(True)
+                        continue
+                    enabled = window.pop("enabled", True)
+                    if not isinstance(enabled, bool):
+                        raise ValueError(
+                            f"{variable}: exclusion enabled must be a boolean"
+                        )
+                    switches.append(enabled)
+                exclusions_enabled[variable] = switches
+    schema = QCConfigSchema.model_validate(data)
+    if schema.site != site:
+        raise ValueError(
+            f"QC config {path} declares site '{schema.site}', expected '{site}'"
+        )
+    return (
+        SiteQCConfig(site_name=site, variables=dict(schema.variables)),
+        range_enabled,
+        exclusions_enabled,
+    )
+
+
+def _enabled_qc_config(
+    resolved: SiteQCConfig,
+    range_enabled: dict[str, bool],
+    exclusions_enabled: dict[str, list[bool]],
+) -> SiteQCConfig:
+    """Remove disabled checks after resolving defaults, without altering drafts.
+
+    Together with _load_ui_qc_config, this extends duplicated fluxcore loading.
+    If enable/disable support remains, consider moving it into fluxcore's
+    load_qc_config and preserving this post-resolution filtering.
+    """
+    variables = {}
+    for variable, spec in resolved.variables.items():
+        updates: dict[str, Any] = {}
+        if not range_enabled.get(variable, True):
+            updates["range_check"] = None
+        if spec.exclude_dates is not None and variable in exclusions_enabled:
+            windows = [
+                window
+                for window, enabled in zip(
+                    spec.exclude_dates, exclusions_enabled[variable], strict=True
+                )
+                if enabled
+            ]
+            updates["exclude_dates"] = windows or None
+        variables[variable] = spec.model_copy(update=updates)
+    return SiteQCConfig(site_name=resolved.site_name, variables=variables)
 
 
 def _leading_comment_block(path: Path | None) -> str:
@@ -63,6 +140,29 @@ def _leading_comment_block(path: Path | None) -> str:
         else:
             break
     return "".join(block)
+
+
+def _update_yaml_node(original: Any, value: Any) -> Any:
+    """Update existing YAML containers in place to retain attached comments."""
+    if isinstance(original, dict) and isinstance(value, dict):
+        for key in list(original):
+            if key not in value:
+                del original[key]
+        for key, item in value.items():
+            if key in original:
+                original[key] = _update_yaml_node(original[key], item)
+            else:
+                original[key] = item
+        return original
+    if isinstance(original, list) and isinstance(value, list):
+        for index, item in enumerate(value):
+            if index < len(original):
+                original[index] = _update_yaml_node(original[index], item)
+            else:
+                original.append(item)
+        del original[len(value):]
+        return original
+    return value
 
 
 def _netcdf_safe(value: Any) -> Any:
@@ -272,7 +372,7 @@ class LocalProvider:
 
     def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
         l1 = self.ensure_l1(site)
-        qc = load_qc_config(site, self._active_l2_dir(site))
+        qc, _, _ = _load_ui_qc_config(site, self._active_l2_dir(site))
         dependency_defaults = load_dependency_defaults()
         range_defaults = load_range_defaults()
         resolved = resolve_qc_config(qc, dependency_defaults, range_defaults, l1)
@@ -375,6 +475,51 @@ class LocalProvider:
             payload = json.loads(path.read_text(encoding="utf-8"))
         return payload.get("exclude_dates")
 
+    def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
+        """Return the QC summary snapshot, if the build recorded one."""
+        path = self.processed_dir / f"{site}_L2_variables.json"
+        if not path.exists():
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError(f"Invalid variable metadata in {path}")
+        summary = payload.get("qc_summary")
+        if summary is None:
+            return None
+        if not isinstance(summary, dict):
+            raise ValueError(f"Invalid QC summary metadata in {path}")
+        dataset_id = summary.get("dataset_id")
+        checks = summary.get("checks")
+        flag_codes = summary.get("flag_codes")
+        if (
+            not isinstance(dataset_id, str)
+            or not dataset_id
+            or not isinstance(checks, dict)
+            or not isinstance(flag_codes, dict)
+            or any(
+                not isinstance(key, str) or type(code) is not int
+                for key, code in flag_codes.items()
+            )
+            or 0 in flag_codes.values()
+            or len(flag_codes) != len(set(flag_codes.values()))
+            or "missing" not in flag_codes
+            or "corrected" not in flag_codes
+            or any(
+                not isinstance(variable, str)
+                or not isinstance(names, list)
+                or any(
+                    not isinstance(name, str)
+                    or name not in flag_codes
+                    or name in {"missing", "corrected"}
+                    for name in names
+                )
+                or len(names) != len(set(names))
+                for variable, names in checks.items()
+            )
+        ):
+            raise ValueError(f"Invalid QC summary metadata in {path}")
+        return {"dataset_id": dataset_id, "checks": checks, "flag_codes": flag_codes}
+
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         target = (
             self._working_l2_path(site) if draft else self._operational_l2_path(site)
@@ -413,7 +558,11 @@ class LocalProvider:
                 continue
             node = variables[variable]
             for field, value in spec.items():
-                node[field] = value
+                node[field] = (
+                    _update_yaml_node(node[field], value)
+                    if field in node and field in {"range_check", "exclude_dates"}
+                    else value
+                )
             for field in list(node.keys()):
                 if field not in spec:
                     del node[field]
@@ -486,13 +635,14 @@ class LocalProvider:
         messages.append(f"L1: {l1.sizes['time']} records")
 
         qc_dir = config_dir if config_dir is not None else self._active_l2_dir(site)
-        qc = load_qc_config(site, qc_dir)
+        qc, range_enabled, exclusions_enabled = _load_ui_qc_config(site, qc_dir)
         resolved = resolve_qc_config(
             qc,
             load_dependency_defaults(),
             load_range_defaults(),
             l1,
         )
+        resolved = _enabled_qc_config(resolved, range_enabled, exclusions_enabled)
         messages.append(
             f"Applying QC to {len(resolved.variables)} configured variables"
         )
@@ -500,6 +650,7 @@ class LocalProvider:
         # apply_qc mutates the dataset; copy L1 so repeated runs stay clean.
         l2 = apply_qc(l1.copy(deep=True), resolved)
         l2.attrs["processing_level"] = "L2"
+        l2.attrs["qc_summary_id"] = uuid.uuid4().hex
 
         self._publish_l2_result(site, l2, qc, resolved)
         messages.append(f"Exported {self._nc_path(site, 'L2').name}")
@@ -541,6 +692,19 @@ class LocalProvider:
             "variables": variable_metadata(ds),
             "range_checks": range_checks,
             "exclude_dates": exclude_dates,
+            "qc_summary": {
+                "dataset_id": ds.attrs["qc_summary_id"],
+                "flag_codes": dict(QC_FLAG_CODES),
+                "checks": {
+                    variable: [
+                        check
+                        for check in QC_FLAG_CODES
+                        if check not in {"missing", "corrected"}
+                        and getattr(spec, check, None) is not None
+                    ]
+                    for variable, spec in resolved.variables.items()
+                },
+            },
         }
 
     def _write_variable_metadata(
