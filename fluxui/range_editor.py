@@ -20,6 +20,7 @@ from .config_logic import (
     range_draft_has_bounds,
 )
 from .ui_common import add_action_button, add_help_button
+from .viewer_state import RangeDraft
 
 if TYPE_CHECKING:
     from .config_editor import ConfigEditor
@@ -31,16 +32,17 @@ def render_range_row(
     update_group_caption: Callable[[], None],
     grid_style: str,
 ) -> None:
-    resolved_config = editor.resolved_config
-    applied_ranges = editor.applied_ranges
-    applied_summary = editor.applied_summary
-    range_drafts = editor.range_drafts
-    range_visibility = editor.range_visibility
-    overrides = editor.overrides
-    chart_ref = editor.chart_ref
-    chart_has_range_graphics = editor.chart_has_range_graphics
-    l2 = editor.l2
-    l1 = editor.l1
+    viewer_state = editor.state
+    resolved_config = viewer_state.resolved_config
+    applied_ranges = viewer_state.applied_ranges
+    applied_summary = viewer_state.applied_summary
+    range_drafts = viewer_state.range_drafts
+    range_visibility = viewer_state.range_visibility
+    overrides = viewer_state.overrides
+    chart_ref = viewer_state.chart_ref
+    chart_has_range_graphics = viewer_state.chart_has_range_graphics
+    l2 = viewer_state.l2
+    l1 = viewer_state.l1
     start_date = editor.start_control
     end_date = editor.end_control
     show_flagged = editor.show_flagged_control
@@ -179,13 +181,13 @@ def render_range_row(
                     type="warning",
                 )
                 return
-            range_drafts[variable_name] = {
-                "use_default": row_state["use_default"],
-                "lower": lower,
-                "upper": upper,
-                "edited_bound": bound,
-                "enabled": enabled_checkbox.value,
-            }
+            range_drafts[variable_name] = RangeDraft(
+                use_default=row_state["use_default"],
+                lower=lower,
+                upper=upper,
+                edited_bound=bound,
+                enabled=bool(enabled_checkbox.value),
+            )
             update_group_caption()
             if not range_draft_has_bounds(range_drafts[variable_name]):
                 return
@@ -243,12 +245,12 @@ def render_range_row(
         ) -> None:
             lower = row_state["lower"].value
             upper = row_state["upper"].value
-            range_drafts[variable_name] = {
-                "use_default": row_state["use_default"],
-                "lower": lower,
-                "upper": upper,
-                "enabled": enabled_checkbox.value,
-            }
+            range_drafts[variable_name] = RangeDraft(
+                use_default=row_state["use_default"],
+                lower=lower,
+                upper=upper,
+                enabled=bool(enabled_checkbox.value),
+            )
             update_group_caption()
             refresh()
 
@@ -346,12 +348,12 @@ def render_range_row(
                     upper.enable()
                     button.disable()
                     label.set_text("Site override (draft)")
-                    range_drafts[variable_name] = {
-                        "use_default": False,
-                        "lower": lower.value,
-                        "upper": upper.value,
-                        "enabled": enabled_checkbox.value,
-                    }
+                    range_drafts[variable_name] = RangeDraft(
+                        use_default=False,
+                        lower=lower.value,
+                        upper=upper.value,
+                        enabled=bool(enabled_checkbox.value),
+                    )
                     update_group_caption()
                     refresh()
 

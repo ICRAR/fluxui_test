@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import date, datetime
 from typing import Any
@@ -39,7 +40,7 @@ def update_range_overrides(
 
 
 def update_range_enabled(
-    config: dict[str, Any], drafts: dict[str, dict[str, Any]]
+    config: dict[str, Any], drafts: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, Any]:
     """Keep the range switch independent of the site's bounds override."""
     updated = deepcopy(config)
@@ -59,7 +60,7 @@ def update_range_enabled(
 
 def update_exclude_dates(
     config: dict[str, Any],
-    changes: dict[str, list[dict[str, Any]]],
+    changes: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> dict[str, Any]:
     """Update site exclusion windows without disturbing other variable checks."""
     updated = deepcopy(config)
@@ -143,7 +144,7 @@ def _normalized_exclusion_bound(value: Any) -> datetime | None:
 
 
 def _exclusion_windows_signature(
-    windows: list[dict[str, Any]],
+    windows: Sequence[Mapping[str, Any]],
 ) -> set[tuple[datetime | None, datetime | None]]:
     return {
         (
@@ -157,9 +158,9 @@ def _exclusion_windows_signature(
 
 def check_settings_differ(
     current_range: dict[str, Any] | None,
-    current_exclusions: list[dict[str, Any]],
+    current_exclusions: Sequence[Mapping[str, Any]],
     applied_range: dict[str, Any] | None,
-    applied_exclusions: list[dict[str, Any]],
+    applied_exclusions: Sequence[Mapping[str, Any]],
 ) -> bool:
     """Compare effective check behavior, excluding metadata like source/comments."""
     current_bounds = (
@@ -187,7 +188,7 @@ def selected_check_variables(selected: str | list[str] | None) -> list[str]:
 
 
 def range_draft_changes(
-    drafts: dict[str, dict[str, Any]],
+    drafts: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, dict[str, float] | None]:
     changes: dict[str, dict[str, float] | None] = {}
     for variable, draft in drafts.items():
@@ -205,7 +206,7 @@ def range_draft_changes(
     return changes
 
 
-def range_draft_has_bounds(draft: dict[str, Any]) -> bool:
+def range_draft_has_bounds(draft: Mapping[str, Any]) -> bool:
     """Return whether an edit draft contains both numeric bounds."""
     return draft.get("lower") is not None and draft.get("upper") is not None
 
@@ -250,7 +251,7 @@ def effective_range_bounds(
     variable: str,
     resolved_config: dict[str, dict[str, Any]],
     overrides: dict[str, Any],
-    range_drafts: dict[str, dict[str, Any]],
+    range_drafts: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, float] | None:
     """Return the range check that is currently effective for the variable."""
     fields = resolved_config.get(variable, {}).get("fields", {})
@@ -275,7 +276,7 @@ def effective_range_bounds(
 def graph_range_bounds(
     variable: str,
     applied_ranges: dict[str, dict[str, Any]] | None,
-    range_drafts: dict[str, dict[str, Any]],
+    range_drafts: Mapping[str, Mapping[str, Any]],
     resolved_config: dict[str, dict[str, Any]],
     overrides: dict[str, Any],
 ) -> dict[str, float] | None:
@@ -295,7 +296,7 @@ def drag_edit_bounds(
     graph_bounds: dict[str, float] | None,
     resolved_config: dict[str, dict[str, Any]],
     overrides: dict[str, Any],
-    range_drafts: dict[str, dict[str, Any]],
+    range_drafts: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, float] | None:
     """Return configured edit bounds, falling back to the visible graph bounds."""
     return effective_range_bounds(

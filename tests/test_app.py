@@ -36,9 +36,33 @@ from fluxui.config_logic import (
 from fluxui.fake_provider import FakeProvider
 from fluxui.provider import AppliedQCSummary, FluxProvider
 from fluxui.theme import RANGE_GREEN
+from fluxui.viewer_state import ViewerState
 
 
 class TestSplitterToggleState(unittest.TestCase):
+    def test_viewer_state_is_shared_between_owners(self) -> None:
+        state = ViewerState(
+            l2=xr.Dataset(),
+            l1=None,
+            meta={},
+            resolved_config={},
+            applied_ranges={},
+            applied_exclusions={},
+            applied_summary=None,
+            overrides={},
+        )
+        first_reference = state.range_drafts
+        second_reference = state.range_drafts
+
+        first_reference["Fco2"] = {
+            "use_default": False,
+            "lower": -5,
+            "upper": 5,
+        }
+
+        self.assertIs(first_reference, second_reference)
+        self.assertEqual(second_reference["Fco2"].get("upper"), 5)
+
     def test_app_keeps_compatibility_exports(self) -> None:
         for name in (
             "ChartOptions",

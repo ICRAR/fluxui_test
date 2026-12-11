@@ -105,6 +105,7 @@ from .ui_common import (
 from .ui_common import (
     add_help_button as add_help_button,
 )
+from .viewer_state import RangeDraft, ViewerState
 
 
 def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> None:
@@ -295,47 +296,29 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         applied_ranges = provider.applied_range_checks(site)
         applied_exclusions = provider.applied_exclude_dates(site)
         applied_summary = provider_applied_qc_summary(provider, site)
-        range_drafts: dict[str, dict[str, Any]] = {}
-        exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
-        range_visibility: dict[str, bool] = {}
-        chart_ref: dict[str, Any] = {}
-        chart_has_range_graphics: dict[str, bool] = {}
         overrides = provider.load_l2_config(site)
+        state = ViewerState(
+            l2=l2,
+            l1=l1,
+            meta=meta,
+            resolved_config=resolved_config,
+            applied_ranges=applied_ranges,
+            applied_exclusions=applied_exclusions,
+            applied_summary=applied_summary,
+            overrides=overrides,
+        )
 
         config_editor = ConfigEditor(
-            provider, site, checks_editor, applied_status, l2, l1,
-            resolved_config, applied_ranges, applied_exclusions, applied_summary,
-            range_drafts, exclusion_drafts, range_visibility, overrides,
-            chart_ref, chart_has_range_graphics, var_select, start_date, end_date,
+            provider, site, checks_editor, applied_status, state,
+            var_select, start_date, end_date,
             show_flagged,
         )
 
         def render_checks(selected: str | list[str] | None) -> None:
             config_editor.render(selected)
 
-        def handle_l2_reloaded(
-            new_l2: Any,
-            new_l1: Any,
-            new_meta: dict[str, dict[str, Any]],
-            new_resolved_config: dict[str, dict[str, Any]],
-            new_applied_ranges: dict[str, dict[str, Any]] | None,
-            new_applied_exclusions: dict[str, list[dict[str, Any]]] | None,
-            new_applied_summary: Any,
-            new_overrides: dict[str, Any],
-        ) -> None:
-            nonlocal l1, l2, meta, resolved_config, overrides
-            nonlocal applied_ranges, applied_exclusions, applied_summary
-            l2 = new_l2
-            l1 = new_l1
-            meta = new_meta
-            resolved_config = new_resolved_config
-            applied_ranges = new_applied_ranges
-            applied_exclusions = new_applied_exclusions
-            applied_summary = new_applied_summary
-            overrides = new_overrides
-
         def apply_ranges() -> None:
-            config_editor.apply(range_job_status, handle_l2_reloaded)
+            config_editor.apply(range_job_status)
 
         apply_ranges_button.on_click(apply_ranges)
 
@@ -359,39 +342,39 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
             range_bounds = graph_range_bounds(
                 variable,
-                applied_ranges,
-                range_drafts,
-                resolved_config,
-                overrides,
+                state.applied_ranges,
+                state.range_drafts,
+                state.resolved_config,
+                state.overrides,
             )
             data_bounds = chart_data_bounds(
-                l2,
-                l1,
+                state.l2,
+                state.l1,
                 [variable],
                 start,
                 end,
                 bool(show_flagged.value),
-                applied=applied_summary,
+                applied=state.applied_summary,
             )
             options = build_chart_options(
-                l2,
-                l1,
-                meta,
+                state.l2,
+                state.l1,
+                state.meta,
                 [variable],
                 start,
                 end,
                 bool(show_flagged.value),
-                applied=applied_summary,
+                applied=state.applied_summary,
                 range_bounds=range_bounds,
-                range_visible=range_visibility.get(variable, True),
+                range_visible=state.range_visibility.get(variable, True),
             )
             plot_area.clear()
             with plot_area:
                 chart = ui.echart(dict(options)).classes("w-full h-full").style(
                     "min-height: 0;"
                 )
-                chart_ref[variable] = chart
-                chart_has_range_graphics[variable] = range_bounds is not None
+                state.chart_ref[variable] = chart
+                state.chart_has_range_graphics[variable] = range_bounds is not None
 
                 def handle_range_drag(event: Any) -> None:
                     payload = event.args
@@ -403,7 +386,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         dragged_variable != variable
                         or name not in {"lower", "upper"}
                         or chart_id != chart.id
-                        or chart_ref.get(variable) is not chart
+                        or state.chart_ref.get(variable) is not chart
                     ):
                         return
                     try:
@@ -412,17 +395,17 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         return
                     graph_bounds = graph_range_bounds(
                         variable,
-                        applied_ranges,
-                        range_drafts,
-                        resolved_config,
-                        overrides,
+                        state.applied_ranges,
+                        state.range_drafts,
+                        state.resolved_config,
+                        state.overrides,
                     )
                     edit_bounds = drag_edit_bounds(
                         variable,
                         graph_bounds,
-                        resolved_config,
-                        overrides,
-                        range_drafts,
+                        state.resolved_config,
+                        state.overrides,
+                        state.range_drafts,
                     )
                     if graph_bounds is None or edit_bounds is None:
                         return
@@ -442,17 +425,21 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 graph_bounds[name],
                                 graph_bounds,
                                 data_bounds,
-                                range_visibility.get(variable, True),
+                                state.range_visibility.get(variable, True),
                             )
                         )
                         return
-                    range_drafts[variable] = {
-                        "use_default": False,
-                        **draft_bounds,
-                        "enabled": range_drafts.get(variable, {}).get(
-                            "enabled", True
+                    state.range_drafts[variable] = RangeDraft(
+                        use_default=False,
+                        lower=draft_bounds["lower"],
+                        upper=draft_bounds["upper"],
+                        edited_bound=name,
+                        enabled=bool(
+                            state.range_drafts.get(variable, {}).get(
+                                "enabled", True
+                            )
                         ),
-                    }
+                    )
                     render_checks([variable])
                     ui.run_javascript(
                         range_line_position_javascript(
@@ -461,7 +448,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             new_value,
                             draft_bounds,
                             data_bounds,
-                            range_visibility.get(variable, True),
+                            state.range_visibility.get(variable, True),
                         )
                     )
 
@@ -477,7 +464,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         chart.id,
                         range_bounds,
                         data_bounds,
-                        range_visibility.get(variable, True),
+                        state.range_visibility.get(variable, True),
                     )
                 )
             else:
@@ -487,8 +474,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 )
 
             summary_available = (
-                applied_summary is not None
-                and l2.attrs.get("qc_summary_id") == applied_summary["dataset_id"]
+                state.applied_summary is not None
+                and state.l2.attrs.get("qc_summary_id")
+                == state.applied_summary["dataset_id"]
             )
             if not summary_supported:
                 summary_status.set_text(
@@ -500,12 +488,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     "Applied-check details unavailable or invalid for this "
                     "dataset. Run L2 to record them."
                 )
-            elif f"{variable}_QCFlag" not in l2:
+            elif f"{variable}_QCFlag" not in state.l2:
                 summary_status.set_text("QC flags are unavailable for this variable.")
             else:
                 summary_status.set_text("")
             record_counts, rows = build_qc_summary(
-                l2, [variable], start, end, applied_summary
+                state.l2, [variable], start, end, state.applied_summary
             )
             summary_records.set_text(
                 f"Records in selected range: {record_counts[variable]}"
@@ -513,15 +501,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             summary_table.rows = rows
             summary_table.update()
 
-        def handle_config_saved(
-            new_resolved_config: dict[str, dict[str, Any]],
-            new_overrides: dict[str, Any],
-        ) -> None:
-            nonlocal resolved_config, overrides
-            resolved_config = new_resolved_config
-            overrides = new_overrides
-
-        config_editor.bind_refresh(refresh, handle_config_saved)
+        config_editor.bind_refresh(refresh)
         var_select.on_value_change(lambda _event: refresh(rebuild_checks=True))
         start_date.on_value_change(lambda _event: refresh())
         end_date.on_value_change(lambda _event: refresh())

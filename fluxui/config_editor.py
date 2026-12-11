@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-import xarray as xr
 from nicegui import ui
 
 from .chart import (
@@ -21,74 +20,52 @@ from .config_logic import (
     update_range_overrides,
 )
 from .exclusion_editor import render_exclusion_rows
-from .provider import AppliedQCSummary, FluxProvider
+from .provider import FluxProvider
 from .range_editor import render_range_row
 from .theme import MAUVE_BARK, SILVER
+from .viewer_state import ViewerState
 
 
 class ConfigEditor:
     """Own the rendering and draft interactions for the bottom Config pane."""
 
     def __init__(
-        self, provider: FluxProvider, site: str, checks_editor: Any,
-        applied_status: Any, l2: xr.Dataset, l1: xr.Dataset | None,
-        resolved_config: dict[str, dict[str, Any]],
-        applied_ranges: dict[str, dict[str, Any]] | None,
-        applied_exclusions: dict[str, list[dict[str, Any]]] | None,
-        applied_summary: AppliedQCSummary | None,
-        range_drafts: dict[str, dict[str, Any]],
-        exclusion_drafts: dict[str, list[dict[str, Any]]],
-        range_visibility: dict[str, bool], overrides: dict[str, Any],
-        chart_ref: dict[str, Any], chart_has_range_graphics: dict[str, bool],
-        variable_control: Any, start_control: Any, end_control: Any,
+        self,
+        provider: FluxProvider,
+        site: str,
+        checks_editor: Any,
+        applied_status: Any,
+        state: ViewerState,
+        variable_control: Any,
+        start_control: Any,
+        end_control: Any,
         show_flagged_control: Any,
     ) -> None:
         self.provider = provider
         self.site = site
         self.checks_editor = checks_editor
         self.applied_status = applied_status
-        self.l2 = l2
-        self.l1 = l1
-        self.resolved_config = resolved_config
-        self.applied_ranges = applied_ranges
-        self.applied_exclusions = applied_exclusions
-        self.applied_summary = applied_summary
-        self.range_drafts = range_drafts
-        self.exclusion_drafts = exclusion_drafts
-        self.range_visibility = range_visibility
-        self.overrides = overrides
-        self.chart_ref = chart_ref
-        self.chart_has_range_graphics = chart_has_range_graphics
+        self.state: ViewerState = state
         self.variable_control = variable_control
         self.start_control = start_control
         self.end_control = end_control
         self.show_flagged_control = show_flagged_control
         self.refresh_callback: Callable[..., None] = lambda **_kwargs: None
-        self.config_saved_callback: Callable[
-            [dict[str, dict[str, Any]], dict[str, Any]], None
-        ] = lambda _resolved, _overrides: None
 
-    def bind_refresh(
-        self,
-        callback: Callable[..., None],
-        config_saved_callback: Callable[
-            [dict[str, dict[str, Any]], dict[str, Any]], None
-        ],
-    ) -> None:
-        """Connect page-level refresh and saved-config state callbacks."""
+    def bind_refresh(self, callback: Callable[..., None]) -> None:
+        """Connect the page-level refresh callback."""
         self.refresh_callback = callback
-        self.config_saved_callback = config_saved_callback
 
     def save_draft(self, job_status: Any) -> bool:
         """Persist only the current Config pane drafts."""
         try:
-            range_changes = range_draft_changes(self.range_drafts)
-            if not range_changes and not self.exclusion_drafts:
+            range_changes = range_draft_changes(self.state.range_drafts)
+            if not range_changes and not self.state.exclusion_drafts:
                 return True
             config = self.provider.load_l2_config(self.site)
             config = update_range_overrides(config, range_changes)
-            config = update_range_enabled(config, self.range_drafts)
-            config = update_exclude_dates(config, self.exclusion_drafts)
+            config = update_range_enabled(config, self.state.range_drafts)
+            config = update_exclude_dates(config, self.state.exclusion_drafts)
             revision = self.provider.save_l2_config(
                 self.site, config, draft=True
             )
@@ -96,20 +73,15 @@ class ConfigEditor:
             ui.notify(str(exc), type="warning")
             return False
 
-        self.range_drafts.clear()
-        self.exclusion_drafts.clear()
-        self.resolved_config = self.provider.resolved_l2_config(self.site)
-        self.overrides = self.provider.load_l2_config(self.site)
-        self.config_saved_callback(self.resolved_config, self.overrides)
+        self.state.range_drafts.clear()
+        self.state.exclusion_drafts.clear()
+        self.state.resolved_config = self.provider.resolved_l2_config(self.site)
+        self.state.overrides = self.provider.load_l2_config(self.site)
         job_status.set_text(f"Draft saved ({revision}).")
         self.refresh_callback(rebuild_checks=True)
         return True
 
-    def apply(
-        self,
-        job_status: Any,
-        on_reloaded: Callable[..., None],
-    ) -> None:
+    def apply(self, job_status: Any) -> None:
         """Save the draft, start L2, and refresh after a successful build."""
         if not self.save_draft(job_status):
             return
@@ -149,27 +121,22 @@ class ConfigEditor:
             except Exception:  # noqa: BLE001 - L1 overlay is optional
                 l1 = None
 
-            self.l2 = l2
-            self.l1 = l1
-            self.resolved_config = self.provider.resolved_l2_config(self.site)
-            self.applied_ranges = self.provider.applied_range_checks(self.site)
-            self.applied_exclusions = self.provider.applied_exclude_dates(
+            self.state.l2 = l2
+            self.state.l1 = l1
+            self.state.meta = variable_metadata(l2)
+            self.state.resolved_config = self.provider.resolved_l2_config(
                 self.site
             )
-            self.applied_summary = provider_applied_qc_summary(
+            self.state.applied_ranges = self.provider.applied_range_checks(
+                self.site
+            )
+            self.state.applied_exclusions = self.provider.applied_exclude_dates(
+                self.site
+            )
+            self.state.applied_summary = provider_applied_qc_summary(
                 self.provider, self.site
             )
-            self.overrides = self.provider.load_l2_config(self.site)
-            on_reloaded(
-                l2,
-                l1,
-                variable_metadata(l2),
-                self.resolved_config,
-                self.applied_ranges,
-                self.applied_exclusions,
-                self.applied_summary,
-                self.overrides,
-            )
+            self.state.overrides = self.provider.load_l2_config(self.site)
             self.refresh_callback(rebuild_checks=True)
             job_status.set_text("L2 run complete; dataset refreshed.")
             ui.notify("L2 checks applied.")
@@ -182,12 +149,12 @@ class ConfigEditor:
         site = self.site
         checks_editor = self.checks_editor
         applied_status = self.applied_status
-        resolved_config = self.resolved_config
-        applied_ranges = self.applied_ranges
-        applied_exclusions = self.applied_exclusions
-        range_drafts = self.range_drafts
-        exclusion_drafts = self.exclusion_drafts
-        overrides = self.overrides
+        resolved_config = self.state.resolved_config
+        applied_ranges = self.state.applied_ranges
+        applied_exclusions = self.state.applied_exclusions
+        range_drafts = self.state.range_drafts
+        exclusion_drafts = self.state.exclusion_drafts
+        overrides = self.state.overrides
         checks_editor.clear()
         if applied_ranges is None or applied_exclusions is None:
             applied_status.set_text(
@@ -199,7 +166,7 @@ class ConfigEditor:
             applied_status.set_visibility(False)
 
         overrides = provider.load_l2_config(site)
-        self.overrides = overrides
+        self.state.overrides = overrides
         variables = selected_check_variables(selected)
         grid_style = (
             "min-width: max(100%, 1200px); display: grid; "

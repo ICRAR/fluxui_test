@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 def applied_exclusion_help(
     editor: ConfigEditor, windows: list[dict[str, Any]]
 ) -> str:
-    applied_exclusions = editor.applied_exclusions
+    applied_exclusions = editor.state.applied_exclusions
     description = (
         "Bounds are inclusive local times without timezone offsets. "
         "A blank bound is unbounded; if both are blank, all dates "
@@ -63,13 +63,13 @@ def applied_exclusion_help(
 def render_exclusion_rows(
     editor: ConfigEditor,
     variable: str,
-    initial_windows: list[dict[str, Any]],
+    initial_windows: Sequence[Mapping[str, Any]],
     applied_windows: list[dict[str, Any]],
     source_text: str,
     update_group_caption: Callable[[], None],
     grid_style: str,
 ) -> None:
-    exclusion_drafts = editor.exclusion_drafts
+    exclusion_drafts = editor.state.exclusion_drafts
     var_select = editor.variable_control
     window_widgets: list[dict[str, Any]] = []
     date_help = applied_exclusion_help(editor, applied_windows)
