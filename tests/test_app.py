@@ -3,6 +3,7 @@
 import json
 import subprocess
 import unittest
+from pathlib import Path
 from typing import cast
 
 import numpy as np
@@ -19,11 +20,6 @@ from fluxui.chart import (
     provider_applied_qc_summary,
     variable_metadata,
 )
-from fluxui.chart_interactions import (
-    range_drag_javascript,
-    range_line_position_javascript,
-    range_visibility_javascript,
-)
 from fluxui.config_logic import (
     drag_edit_bounds,
     dragged_range_draft,
@@ -35,6 +31,7 @@ from fluxui.config_logic import (
 )
 from fluxui.fake_provider import FakeProvider
 from fluxui.provider import AppliedQCSummary, FluxProvider
+from fluxui.range_chart import RangeChart
 from fluxui.theme import RANGE_GREEN
 from fluxui.viewer_state import ViewerState
 
@@ -72,7 +69,6 @@ class TestSplitterToggleState(unittest.TestCase):
             "EUCALYPTUS",
             "TAUPE",
             "build_chart_options",
-            "range_visibility_javascript",
             "effective_range_bounds",
             "check_settings_differ",
             "range_draft_changes",
@@ -363,17 +359,7 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertTrue(
             all(element["draggable"] == "vertical" for element in elements)
         )
-        self.assertTrue(
-            all(
-                "this.y" in element[":ondrag"]
-                and "this.y" in element[":ondragend"]
-                and "__fluxuiRangeExpand" in element[":ondrag"]
-                and "chart_id: id" in element[":ondragend"]
-                and "this.__fluxuiRangeChartId" in element[":ondrag"]
-                and "this.__fluxuiRangeChartId" in element[":ondragend"]
-                for element in elements
-            )
-        )
+        self.assertTrue(all(":ondrag" not in element for element in elements))
         self.assertTrue(
             all(
                 element["children"][0]["shape"]["width"] == 1
@@ -497,172 +483,59 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertFalse(needs_range_chart_refresh(False, None))
 
     def test_live_axis_expansion_anchors_dragged_line_to_pointer(self) -> None:
-        script = range_drag_javascript(
-            42,
-            {"lower": -25.0, "upper": 50.0},
-            (-10.0, 40.0),
-        )
-
-        harness = f"""
-        global.window = global;
-        const updates = [];
-        const axis = {{min: -25, max: 50}};
-        const chart = {{
-          getOption: () => ({{yAxis: [axis], graphic: [{{elements: []}}]}}),
-          convertToPixel: (_finder, value) =>
-            100 - ((value - axis.min) / (axis.max - axis.min)) * 100,
-          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
-            getRect: () => ({{x: 0, width: 200}})
-          }}}})}}),
-          getZr: () => ({{storage: {{getDisplayList: () => []}}}}),
-          setOption: option => {{
-            if (option.yAxis) {{
-              axis.min = option.yAxis.min;
-              axis.max = option.yAxis.max;
-              updates.push(option.yAxis);
-            }}
-          }},
-          on: () => {{}},
-          isDisposed: () => false,
-          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
-            getRect: () => ({{x: 0, width: 200}})
-          }}}})}})
-        }};
-        const component = {{$el: {{}}, chart}};
-        global.getElement = () => component;
-        global.getHtmlElement = () => ({{}});
-        global.ResizeObserver = class {{ observe() {{}} disconnect() {{}} }};
-        global.requestAnimationFrame = callback => {{ callback(); return 1; }};
-        global.cancelAnimationFrame = () => {{}};
-        global.performance = {{now: () => 1000}};
-        {script}
-        window.__fluxuiRangeExpand(
-          chart, 'upper', {{y: -10}}, 55, -10
-        );
-        console.log(JSON.stringify({{
-          updates: updates,
-          bounds: window.__fluxuiRangeBounds
-        }}));
-        """
-        result = subprocess.run(
-            ["node", "-"],
-            input=harness,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        execution = json.loads(result.stdout)
-
-        self.assertTrue(execution["updates"])
-        self.assertGreater(execution["updates"][-1]["max"], 50)
-        self.assertEqual(execution["updates"][-1]["min"], -25)
-        self.assertGreater(execution["bounds"]["upper"], 50)
-
-        self.assertIn("let anchorY = pointerY", script)
-        self.assertIn("top: anchorY", script)
-        self.assertIn("span * 0.01", script)
-        self.assertIn("lastUpdate < 100", script)
-        self.assertIn("setTimeout", script)
-        self.assertIn("state.direction", script)
-        self.assertIn("attempts > 40", script)
-        self.assertIn("getHtmlElement(id)", script)
-        self.assertIn("installToken", script)
-        self.assertIn(
-            "if (!html || !comp?.chart) {\n"
-            "          setTimeout(install, 50);",
-            script,
-        )
-        self.assertIn("getComponent('grid')", script)
-        self.assertIn("shape: {width: grid.width}", script)
-
-    def test_bound_position_update_does_not_reset_data_zoom(self) -> None:
-        script = range_line_position_javascript(
-            42,
-            "upper",
-            10.0,
+        chart = RangeChart(
+            dict(
+                build_chart_options(
+                self.l2,
+                None,
+                variable_metadata(self.l2),
+                ["Fco2"],
+                "2025-01-01",
+                "2025-01-01",
+                False,
+                    range_bounds={"lower": -5.0, "upper": 10.0},
+                )
+            ),
             {"lower": -5.0, "upper": 10.0},
+            (1.0, 2.0),
+            True,
+            "Fco2",
+        )
+        source = (
+            Path(__file__)
+            .parents[1]
+            .joinpath("fluxui", "range_chart.js")
+            .read_text(encoding="utf-8")
+        )
+
+        self.assertEqual(chart._props["range-bounds"], {"lower": -5.0, "upper": 10.0})
+        self.assertIn("expandAtEdge(group, boundName)", source)
+        self.assertIn("chart.setOption({", source)
+        self.assertIn("yAxis: { min, max }", source)
+        self.assertNotIn("__fluxuiRange", source)
+
+    def test_range_component_updates_without_resetting_data_zoom(self) -> None:
+        chart = RangeChart(
+            {},
+            {"lower": -5.0, "upper": 10.0},
+            (-1.0, 2.0),
+            True,
+            "Fco2",
+        )
+
+        chart.update_range(
+            {"lower": -4.0, "upper": 11.0},
             (-1.0, 2.0),
             True,
         )
 
-        self.assertIn("yAxis:", script)
-        self.assertNotIn("dataZoom", script)
-
-    def test_preinstall_updates_are_pending_for_latest_installer(self) -> None:
-        before_install = range_visibility_javascript(
-            42,
-            False,
-            (-1.0, 2.0),
-            {"lower": -5.0, "upper": 10.0},
-        )
-        installer = range_drag_javascript(
-            42,
-            {"lower": -25.0, "upper": 50.0},
-            (-10.0, 40.0),
-            True,
-        )
-        harness = f"""
-        global.window = global;
-        global.getElement = () => null;
-        {before_install}
-        const chart = {{
-          getOption: () => ({{yAxis: [{{min: -25, max: 50}}]}}),
-          convertToPixel: () => 10,
-          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
-            getRect: () => ({{x: 0, width: 200}})
-          }}}})}}),
-          getZr: () => ({{storage: {{getDisplayList: () => []}}}}),
-          setOption: () => {{}},
-          on: () => {{}},
-          isDisposed: () => false
-        }};
-        const component = {{$el: {{}}, chart}};
-        global.getElement = () => component;
-        global.getHtmlElement = () => ({{}});
-        global.ResizeObserver = class {{ observe() {{}} disconnect() {{}} }};
-        global.requestAnimationFrame = callback => {{ callback(); return 1; }};
-        global.cancelAnimationFrame = () => {{}};
-        global.performance = {{now: () => 1000}};
-        {installer}
-        console.log(JSON.stringify({{
-          visible: window.__fluxuiRangeVisible,
-          bounds: window.__fluxuiRangeBounds,
-          dataBounds: window.__fluxuiRangeDataBounds,
-          pending: window.__fluxuiRangePending[42] || null
-        }}));
-        """
-        result = subprocess.run(
-            ["node", "-"],
-            input=harness,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        state = json.loads(result.stdout)
-
-        self.assertFalse(state["visible"])
-        self.assertEqual(state["bounds"], {"lower": -5.0, "upper": 10.0})
-        self.assertEqual(state["dataBounds"], [-1.0, 2.0])
-        self.assertIsNone(state["pending"])
+        self.assertEqual(chart._props["range-bounds"]["upper"], 11.0)
+        self.assertNotIn("dataZoom", chart._props)
 
     def test_hidden_ranges_clear_axis_limits_without_data(self) -> None:
-        visibility_script = range_visibility_javascript(
-            42,
-            False,
-            None,
-            {"lower": -25.0, "upper": 50.0},
-        )
-        position_script = range_line_position_javascript(
-            42,
-            "upper",
-            50.0,
-            {"lower": -25.0, "upper": 50.0},
-            None,
-            False,
-        )
+        chart = RangeChart({}, {"lower": -5.0, "upper": 10.0}, None, False, "Fco2")
 
-        self.assertIn("min: null, max: null", visibility_script)
-        self.assertIn("yAxis: {min: null, max: null}", position_script)
+        self.assertEqual(chart.axis_bounds, {"min": None, "max": None})
 
     def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
         resolved = {

@@ -32,4 +32,4 @@ select = ["E", "F", "I", "UP", "B"]
 packages = ["fluxui"]
 
 [tool.setuptools.package-data]
-fluxui = ["fixtures/*.yml"]
+fluxui = ["fixtures/*.yml", "*.js"]

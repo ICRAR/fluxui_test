@@ -36,13 +36,6 @@ from .chart import (
     variable_metadata,
     variable_options,
 )
-from .chart_interactions import (
-    range_drag_javascript,
-    range_line_position_javascript,
-)
-from .chart_interactions import (
-    range_visibility_javascript as range_visibility_javascript,
-)
 from .config_editor import ConfigEditor
 from .config_logic import (
     check_settings_differ as check_settings_differ,
@@ -84,6 +77,7 @@ from .config_pane import render_config_pane
 from .config_service import ConfigService
 from .controls import render_controls_pane
 from .provider import AppliedQCSummaryProvider, FluxProvider
+from .range_chart import RangeChart
 from .styles import VIEWER_STYLES
 from .theme import (
     ESPRESSO,
@@ -371,9 +365,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             )
             plot_area.clear()
             with plot_area:
-                chart = ui.echart(dict(options)).classes("w-full h-full").style(
-                    "min-height: 0;"
-                )
+                chart = RangeChart(
+                    dict(options),
+                    range_bounds,
+                    data_bounds,
+                    state.range_visibility.get(variable, True),
+                    variable,
+                ).classes("w-full h-full").style("min-height: 0;")
                 state.chart_ref[variable] = chart
                 state.chart_has_range_graphics[variable] = range_bounds is not None
 
@@ -382,7 +380,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     name = payload.get("name")
                     value = payload.get("value")
                     dragged_variable = payload.get("variable")
-                    chart_id = payload.get("chart_id")
+                    chart_id = payload.get("chartId", payload.get("chart_id"))
                     if (
                         dragged_variable != variable
                         or name not in {"lower", "upper"}
@@ -419,15 +417,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             "Range lower bound must be less than the upper bound",
                             type="warning",
                         )
-                        ui.run_javascript(
-                            range_line_position_javascript(
-                                chart.id,
-                                name,
-                                graph_bounds[name],
-                                graph_bounds,
-                                data_bounds,
-                                state.range_visibility.get(variable, True),
-                            )
+                        chart.update_range(
+                            graph_bounds,
+                            data_bounds,
+                            state.range_visibility.get(variable, True),
                         )
                         return
                     state.range_drafts[variable] = RangeDraft(
@@ -442,37 +435,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         ),
                     )
                     render_checks([variable])
-                    ui.run_javascript(
-                        range_line_position_javascript(
-                            chart.id,
-                            name,
-                            new_value,
-                            draft_bounds,
-                            data_bounds,
-                            state.range_visibility.get(variable, True),
-                        )
-                    )
-
-                chart.on(
-                    "range_drag",
-                    handle_range_drag,
-                    args=["name", "value", "variable", "chart_id"],
-                )
-
-            if range_bounds is not None:
-                ui.run_javascript(
-                    range_drag_javascript(
-                        chart.id,
-                        range_bounds,
+                    chart.update_range(
+                        draft_bounds,
                         data_bounds,
                         state.range_visibility.get(variable, True),
                     )
-                )
-            else:
-                ui.run_javascript(
-                    "window.__fluxuiRangeObserver?.disconnect(); "
-                    "window.__fluxuiRangeObserver = undefined;"
-                )
+
+                chart.on_range_drag(handle_range_drag)
 
             summary_available = (
                 state.applied_summary is not None

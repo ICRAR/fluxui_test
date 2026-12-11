@@ -8,10 +8,6 @@ from typing import TYPE_CHECKING, Any
 from nicegui import ui
 
 from .chart import chart_data_bounds
-from .chart_interactions import (
-    range_line_position_javascript,
-    range_visibility_javascript,
-)
 from .config_logic import (
     drag_edit_bounds,
     effective_range_bounds,
@@ -220,23 +216,18 @@ def render_range_row(
             ):
                 refresh()
                 return
-            ui.run_javascript(
-                range_line_position_javascript(
-                    chart.id,
-                    bound,
-                    float(bounds[bound]),
-                    bounds,
-                    chart_data_bounds(
-                        l2,
-                        l1,
-                        [variable_name],
-                        start,
-                        end,
-                        bool(show_flagged.value),
-                        applied=applied_summary,
-                    ),
-                    range_visibility.get(variable_name, True),
-                )
+            chart.update_range(
+                bounds,
+                chart_data_bounds(
+                    l2,
+                    l1,
+                    [variable_name],
+                    start,
+                    end,
+                    bool(show_flagged.value),
+                    applied=applied_summary,
+                ),
+                range_visibility.get(variable_name, True),
             )
 
         def persist_draft(
@@ -318,14 +309,8 @@ def render_range_row(
                         resolved_config,
                         overrides,
                     )
-                    ui.run_javascript(
-                        range_visibility_javascript(
-                            chart.id,
-                            visible,
-                            data_bounds,
-                            bounds,
-                        )
-                    )
+                    if bounds is not None:
+                        chart.update_range(bounds, data_bounds, visible)
 
             visibility_button.on_click(toggle_range_visibility)
 

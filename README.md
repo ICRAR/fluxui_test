@@ -24,6 +24,8 @@ gitclones/
     │   ├── app.py            # viewer orchestration and page wiring
     │   ├── chart.py          # pure chart/QC option builders
     │   ├── chart_interactions.py # ECharts/ZRender range-line behavior
+    │   ├── range_chart.py    # custom NiceGUI EChart wrapper
+    │   ├── range_chart.js    # browser-local range drag interactions
     │   ├── config_logic.py   # draft/config validation and mutation
     │   ├── controls.py       # left controls pane
     │   ├── config_pane.py    # bottom pane shell
