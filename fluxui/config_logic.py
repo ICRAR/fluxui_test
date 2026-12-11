@@ -157,9 +157,9 @@ def _exclusion_windows_signature(
 
 
 def check_settings_differ(
-    current_range: dict[str, Any] | None,
+    current_range: Mapping[str, Any] | None,
     current_exclusions: Sequence[Mapping[str, Any]],
-    applied_range: dict[str, Any] | None,
+    applied_range: Mapping[str, Any] | None,
     applied_exclusions: Sequence[Mapping[str, Any]],
 ) -> bool:
     """Compare effective check behavior, excluding metadata like source/comments."""
@@ -229,7 +229,7 @@ def splitter_toggle_state(
     return 0, [0, limits[1]]
 
 
-def _float_bounds(value: dict[str, Any] | None) -> dict[str, float] | None:
+def _float_bounds(value: Mapping[str, Any] | None) -> dict[str, float] | None:
     """Normalize a range-check mapping to finite float bounds."""
     if value is None:
         return None
@@ -275,7 +275,7 @@ def effective_range_bounds(
 
 def graph_range_bounds(
     variable: str,
-    applied_ranges: dict[str, dict[str, Any]] | None,
+    applied_ranges: Mapping[str, Mapping[str, Any]] | None,
     range_drafts: Mapping[str, Mapping[str, Any]],
     resolved_config: dict[str, dict[str, Any]],
     overrides: dict[str, Any],

@@ -10,6 +10,7 @@ import pandas as pd
 import xarray as xr
 
 from .provider import AppliedQCSummary, annual_subset
+from .types import AppliedRange
 
 FAKE_QC_FLAG_CODES = {
     "missing": 1,
@@ -58,10 +59,17 @@ class FakeProvider:
             }
         }
 
-    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+    def applied_range_checks(self, site: str) -> dict[str, AppliedRange] | None:
         if self._applied_ranges is None:
             return None
-        return {name: dict(spec) for name, spec in self._applied_ranges.items()}
+        return {
+            name: AppliedRange(
+                lower=float(spec["lower"]),
+                upper=float(spec["upper"]),
+                source=str(spec["source"]),
+            )
+            for name, spec in self._applied_ranges.items()
+        }
 
     def applied_exclude_dates(
         self, site: str

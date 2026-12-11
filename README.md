@@ -23,6 +23,8 @@ gitclones/
     │   ├── __main__.py       # console entry point
     │   ├── app.py            # viewer orchestration and page wiring
     │   ├── chart.py          # pure chart/QC option builders
+    │   ├── qc_summary.py     # applied QC validation and summary rows
+    │   ├── types.py          # shared domain and UI protocol types
     │   ├── chart_interactions.py # ECharts/ZRender range-line behavior
     │   ├── range_chart.py    # custom NiceGUI EChart wrapper
     │   ├── range_chart.js    # browser-local range drag interactions

@@ -14,8 +14,8 @@ class JobStatus:
     def __init__(self) -> None:
         self.text = ""
 
-    def set_text(self, value: str) -> None:
-        self.text = value
+    def set_text(self, text: str) -> None:
+        self.text = text
 
 
 class TestConfigService(unittest.TestCase):

@@ -40,6 +40,7 @@ from fluxcore.services.metadata.qc_config_schema import QCConfigSchema, SiteQCCo
 from ruamel.yaml import YAML
 
 from .provider import AppliedQCSummary, annual_subset
+from .types import AppliedRange
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -413,7 +414,7 @@ class LocalProvider:
             result[variable] = {"fields": fields}
         return result
 
-    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+    def applied_range_checks(self, site: str) -> dict[str, AppliedRange] | None:
         """Return the range checks recorded when this site's L2 file was built."""
         path = self.processed_dir / f"{site}_L2_variables.json"
         with self._lock:
@@ -429,7 +430,7 @@ class LocalProvider:
                 "'range_checks' must be a mapping"
             )
 
-        validated: dict[str, dict[str, Any]] = {}
+        validated: dict[str, AppliedRange] = {}
         for variable, spec in range_checks.items():
             if not isinstance(spec, dict):
                 raise ValueError(
@@ -461,7 +462,11 @@ class LocalProvider:
                     f"Invalid applied range metadata for {site}/{variable}: "
                     "lower must be less than upper"
                 )
-            validated[str(variable)] = {**spec, "lower": lower, "upper": upper}
+            validated[str(variable)] = AppliedRange(
+                lower=lower,
+                upper=upper,
+                source=str(spec.get("source", "unknown")),
+            )
         return validated
 
     def applied_exclude_dates(

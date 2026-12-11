@@ -8,6 +8,7 @@ from typing import Any, NotRequired, TypedDict
 import xarray as xr
 
 from .provider import AppliedQCSummary
+from .types import AppliedRange, VariableMetadata
 
 
 class RangeDraft(TypedDict):
@@ -31,9 +32,9 @@ class ViewerState:
 
     l2: xr.Dataset
     l1: xr.Dataset | None
-    meta: dict[str, dict[str, Any]]
+    meta: dict[str, VariableMetadata]
     resolved_config: dict[str, dict[str, Any]]
-    applied_ranges: dict[str, dict[str, Any]] | None
+    applied_ranges: dict[str, AppliedRange] | None
     applied_exclusions: dict[str, list[dict[str, Any]]] | None
     applied_summary: AppliedQCSummary | None
     overrides: dict[str, Any]

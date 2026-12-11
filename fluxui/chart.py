@@ -2,24 +2,33 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal, NotRequired, TypedDict, cast
+from collections.abc import Mapping
+from typing import Any, Literal, NotRequired, TypedDict
 
 import numpy as np
 import pandas as pd
 import xarray as xr
 
 from .chart_interactions import _range_graphic_elements
-from .provider import AppliedQCSummary, AppliedQCSummaryProvider, FluxProvider
+from .provider import AppliedQCSummary
+from .qc_summary import (
+    CHECK_LABELS as CHECK_LABELS,
+)
+from .qc_summary import (
+    FALLBACK_GOOD_CODES as FALLBACK_GOOD_CODES,
+)
+from .qc_summary import (
+    good_codes as _good_codes,
+)
+from .qc_summary import (
+    qc_code_map as _qc_code_map,
+)
+from .qc_summary import (
+    select_date_range as _select_date_range,
+)
 from .theme import ESPRESSO, SILVER, TAUPE, TERRACOTTA_CLAY
+from .types import VariableMetadata
 
-FALLBACK_GOOD_CODES = (0, 10)
-CHECK_LABELS = {
-    "range_check": "Range check",
-    "exclude_dates": "Date exclusions",
-    "flag_check": "Flag check",
-    "dependency_check": "Dependency check",
-    "mad_filter": "MAD filter",
-}
 
 class _XAxisOptions(TypedDict):
     type: Literal["time"]
@@ -69,80 +78,35 @@ class ChartOptions(TypedDict):
     graphic: NotRequired[list[dict[str, Any]]]
 
 
-def variable_metadata(ds: xr.Dataset) -> dict[str, dict[str, Any]]:
+def variable_metadata(ds: xr.Dataset) -> dict[str, VariableMetadata]:
     """Describe each non-flag data variable from the dataset attributes."""
-    meta: dict[str, dict[str, Any]] = {}
+    meta: dict[str, VariableMetadata] = {}
     for name in map(str, ds.data_vars):
         if name.endswith("_QCFlag") or name == "crs":
             continue
         attrs = ds[name].attrs
         meta[name] = {
             "name": name,
-            "long_name": attrs.get("long_name", name),
-            "units": attrs.get("units", ""),
+            "long_name": str(attrs.get("long_name", name)),
+            "units": str(attrs.get("units", "")),
             "flag_variable": f"{name}_QCFlag" if f"{name}_QCFlag" in ds else None,
         }
     return meta
 
 
-def variable_options(meta: dict[str, dict[str, Any]]) -> dict[str, str]:
+def variable_options(meta: dict[str, VariableMetadata]) -> dict[str, str]:
     return {
         name: f"{name} — {item['long_name']} ({item['units']})"
         for name, item in sorted(meta.items())
     }
 
 
-def _select_date_range(ds: xr.Dataset, start: str, end: str) -> xr.Dataset:
-    start_ts = pd.Timestamp(start)
-    end_ts = pd.Timestamp(end) + pd.Timedelta(days=1)
-    times = pd.DatetimeIndex(ds["time"].to_numpy())
-    return ds.isel(time=(times >= start_ts) & (times < end_ts))
 
 
-def _flag_codes_from_attrs(flag: xr.DataArray) -> dict[str, int] | None:
-    """Return the name-to-code map declared on a QC flag variable."""
-    values = flag.attrs.get("flag_values")
-    meanings = flag.attrs.get("flag_meanings")
-    if not isinstance(meanings, str) or not isinstance(
-        values, (list, tuple, np.ndarray)
-    ):
-        return None
-    names = meanings.split()
-    try:
-        if len(names) != len(values):
-            return None
-        if any(
-            isinstance(value, bool)
-            or not isinstance(value, (int, np.integer))
-            for value in values
-        ):
-            return None
-        return {name: int(value) for name, value in zip(names, values, strict=True)}
-    except TypeError:
-        return None
 
 
-def _qc_code_map(
-    flag: xr.DataArray | None, applied: AppliedQCSummary | None
-) -> dict[str, int]:
-    """Return declared flag codes, filled in by the provider summary."""
-    codes: dict[str, int] = {}
-    if flag is not None:
-        declared = _flag_codes_from_attrs(flag)
-        if declared is not None:
-            codes.update(declared)
-    if applied is not None:
-        for name, code in applied["flag_codes"].items():
-            codes.setdefault(name, code)
-    return codes
 
 
-def _good_codes(codes: dict[str, int]) -> tuple[int, ...]:
-    """Return usable QC codes, preferring the dataset's corrected code."""
-    corrected = codes.get("corrected")
-    if corrected is not None:
-        return (codes.get("good", 0), corrected)
-    return FALLBACK_GOOD_CODES
 
 
 
@@ -199,7 +163,7 @@ def chart_data_bounds(
 def build_chart_options(
     l2: xr.Dataset,
     l1: xr.Dataset | None,
-    meta: dict[str, dict[str, Any]],
+    meta: Mapping[str, VariableMetadata],
     names: list[str],
     start: str,
     end: str,
@@ -362,138 +326,3 @@ def build_chart_options(
     if range_bounds is not None and names:
         options["graphic"] = [{"elements": _range_graphic_elements(names[0])}]
     return options
-
-
-def _validate_applied_qc_summary(value: object) -> AppliedQCSummary | None:
-    """Return a summary only when its checks and flag codes are consistent."""
-    if not isinstance(value, dict):
-        return None
-    dataset_id = value.get("dataset_id")
-    checks = value.get("checks")
-    flag_codes = value.get("flag_codes")
-    if (
-        not isinstance(dataset_id, str)
-        or not dataset_id
-        or not isinstance(checks, dict)
-        or not isinstance(flag_codes, dict)
-        or any(
-            not isinstance(key, str) or type(code) is not int
-            for key, code in flag_codes.items()
-        )
-        or "missing" not in flag_codes
-        or "corrected" not in flag_codes
-        or 0 in flag_codes.values()
-        or len(flag_codes) != len(set(flag_codes.values()))
-        or any(
-            not isinstance(variable, str)
-            or not isinstance(names, list)
-            or any(
-                not isinstance(name, str)
-                or name not in flag_codes
-                or name in {"missing", "corrected"}
-                for name in names
-            )
-            or len(names) != len(set(names))
-            for variable, names in checks.items()
-        )
-    ):
-        return None
-    return cast(AppliedQCSummary, value)
-
-
-def provider_applied_qc_summary(
-    provider: FluxProvider, site: str
-) -> AppliedQCSummary | None:
-    """Return applied QC metadata, or None when unavailable or unsupported."""
-    if not isinstance(provider, AppliedQCSummaryProvider):
-        return None
-    try:
-        summary = provider.applied_qc_summary(site)
-    except (OSError, ValueError, TypeError, KeyError):
-        # Summary details are optional: malformed or unreadable metadata must
-        # not prevent the dataset from loading.
-        return None
-    return _validate_applied_qc_summary(summary)
-
-
-def build_qc_summary(
-    l2: xr.Dataset,
-    names: list[str],
-    start: str,
-    end: str,
-    applied: AppliedQCSummary | None = None,
-) -> tuple[dict[str, int], list[dict[str, int | str]]]:
-    """Return record counts and final QC causes for the selected variables."""
-    sub = _select_date_range(l2, start, end)
-    record_counts: dict[str, int] = {}
-    rows: list[dict[str, int | str]] = []
-    if applied is not None and l2.attrs.get("qc_summary_id") != applied["dataset_id"]:
-        applied = None
-
-    def append_row(
-        name: str, check: str, label: str, count: int | None, n_records: int
-    ) -> None:
-        rows.append(
-            {
-                "id": f"{name}:{check}",
-                "variable": name,
-                "check": f"{name}: {label}" if len(names) > 1 else label,
-                "flagged": count if count is not None else "N/A",
-                "flagged_pct": "N/A"
-                if count is None
-                else f"{100 * count / n_records:.1f}%"
-                if n_records
-                else "0%",
-            }
-        )
-
-    for name in names:
-        flag_name = f"{name}_QCFlag"
-        flag_da = sub[flag_name] if flag_name in sub else None
-        flags = (
-            np.asarray(flag_da.to_numpy(), dtype=int) if flag_da is not None else None
-        )
-        n_records = flags.size if flags is not None else sub.sizes["time"]
-        record_counts[name] = n_records
-
-        codes = _qc_code_map(flag_da, applied)
-        good_codes = _good_codes(codes)
-        append_row(
-            name,
-            "total",
-            "Total",
-            int((~np.isin(flags, good_codes)).sum()) if flags is not None else None,
-            n_records,
-        )
-        if applied is None:
-            continue
-
-        checks = applied["checks"].get(name, [])
-        check_codes = [(check, codes.get(check)) for check in checks]
-        for check, code in check_codes:
-            count = (
-                int((flags == code).sum())
-                if flags is not None and code is not None
-                else None
-            )
-            append_row(
-                name,
-                check,
-                CHECK_LABELS.get(check, check.replace("_", " ").capitalize()),
-                count,
-                n_records,
-            )
-        if flags is not None:
-            missing_code = codes.get("missing")
-            if missing_code is not None:
-                missing = int((flags == missing_code).sum())
-                if missing:
-                    append_row(name, "missing", "Missing", missing, n_records)
-            attributed_codes = [*good_codes]
-            if missing_code is not None:
-                attributed_codes.append(missing_code)
-            attributed_codes.extend(code for _, code in check_codes if code is not None)
-            other = int((~np.isin(flags, attributed_codes)).sum())
-            if other:
-                append_row(name, "other", "Other QC flags", other, n_records)
-    return record_counts, rows

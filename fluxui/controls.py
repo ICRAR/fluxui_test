@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from nicegui import ui
+from nicegui.elements.button import Button
+from nicegui.elements.checkbox import Checkbox
+from nicegui.elements.column import Column
+from nicegui.elements.input import Input
+from nicegui.elements.label import Label
+from nicegui.elements.select import Select
+from nicegui.elements.table import Table
 
 from .theme import EUCALYPTUS, SILVER, TERRACOTTA_CLAY
 
 
 @dataclass
 class ControlsPane:
-    pane: Any
-    close_button: Any
-    variable: Any
-    start_date: Any
-    end_date: Any
-    show_flagged: Any
-    summary_records: Any
-    summary_status: Any
-    summary_table: Any
+    pane: Column
+    close_button: Button
+    variable: Select
+    start_date: Input
+    end_date: Input
+    show_flagged: Checkbox
+    summary_records: Label
+    summary_status: Label
+    summary_table: Table
 
 
 def render_controls_pane(

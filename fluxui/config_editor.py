@@ -6,6 +6,11 @@ from collections.abc import Callable
 from typing import Any
 
 from nicegui import ui
+from nicegui.elements.checkbox import Checkbox
+from nicegui.elements.column import Column
+from nicegui.elements.input import Input
+from nicegui.elements.label import Label
+from nicegui.elements.select import Select
 
 from .config_logic import (
     check_settings_differ,
@@ -25,13 +30,13 @@ class ConfigEditor:
         self,
         provider: FluxProvider,
         site: str,
-        checks_editor: Any,
-        applied_status: Any,
+        checks_editor: Column,
+        applied_status: Label,
         state: ViewerState,
-        variable_control: Any,
-        start_control: Any,
-        end_control: Any,
-        show_flagged_control: Any,
+        variable_control: Select,
+        start_control: Input,
+        end_control: Input,
+        show_flagged_control: Checkbox,
     ) -> None:
         self.provider = provider
         self.site = site

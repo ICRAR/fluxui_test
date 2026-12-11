@@ -3,19 +3,21 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
 
 from nicegui import ui
+from nicegui.elements.button import Button
+from nicegui.elements.column import Column
+from nicegui.elements.label import Label
 
 from .theme import EUCALYPTUS, SILVER, TERRACOTTA_CLAY
 
 
 @dataclass
 class ConfigPane:
-    pane: Any
-    collapse_button: Any
-    applied_status: Any
-    checks_editor: Any
+    pane: Column
+    collapse_button: Button
+    applied_status: Label
+    checks_editor: Column
 
 
 def render_config_pane() -> ConfigPane:

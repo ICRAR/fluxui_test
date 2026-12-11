@@ -15,9 +15,7 @@ import fluxui.app as app_module
 from fluxui.chart import (
     ChartOptions,
     build_chart_options,
-    build_qc_summary,
     chart_data_bounds,
-    provider_applied_qc_summary,
     variable_metadata,
 )
 from fluxui.config_logic import (
@@ -31,6 +29,7 @@ from fluxui.config_logic import (
 )
 from fluxui.fake_provider import FakeProvider
 from fluxui.provider import AppliedQCSummary, FluxProvider
+from fluxui.qc_summary import build_qc_summary, provider_applied_qc_summary
 from fluxui.range_chart import RangeChart
 from fluxui.theme import RANGE_GREEN
 from fluxui.viewer_state import ViewerState

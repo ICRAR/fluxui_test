@@ -4,9 +4,9 @@
 
 - This is a standalone NiceGUI viewer for fluxcore L2 quality control.
   `fluxui/app.py` orchestrates the page and wires it to the `FluxProvider`
-  protocol. Chart options, browser interactions, config logic, and pane
-  rendering live in the dedicated modules beside it. `ConfigEditor` composes
-  the range and exclusion row modules for its bottom pane, while
+  protocol. Chart options, QC summaries, browser interactions, typed domain
+  state, config logic, and pane rendering live in dedicated modules beside it.
+  `ConfigEditor` composes the range and exclusion row modules for its bottom pane, while
   `ConfigService` owns draft persistence and L2 job orchestration. Keep
   fluxcore and filesystem processing in `LocalProvider`, not the UI.
 - When changing the provider contract, keep `LocalProvider`, `FakeProvider`,

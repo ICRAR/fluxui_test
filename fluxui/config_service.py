@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
 from nicegui import ui
 
-from .chart import provider_applied_qc_summary, variable_metadata
+from .chart import variable_metadata
 from .config_logic import (
     range_draft_changes,
     update_exclude_dates,
@@ -15,6 +14,8 @@ from .config_logic import (
     update_range_overrides,
 )
 from .provider import FluxProvider
+from .qc_summary import provider_applied_qc_summary
+from .types import JobStatusLabel
 from .viewer_state import ViewerState
 
 
@@ -33,7 +34,7 @@ class ConfigService:
         self.state = state
         self.refresh = refresh
 
-    def save_draft(self, job_status: Any) -> bool:
+    def save_draft(self, job_status: JobStatusLabel) -> bool:
         """Persist the current draft edits and refresh editor-derived state."""
         try:
             range_changes = range_draft_changes(self.state.range_drafts)
@@ -58,7 +59,7 @@ class ConfigService:
         self.refresh(rebuild_checks=True)
         return True
 
-    def apply(self, job_status: Any) -> None:
+    def apply(self, job_status: JobStatusLabel) -> None:
         """Save drafts, submit L2, and refresh shared state on success."""
         if not self.save_draft(job_status):
             return
