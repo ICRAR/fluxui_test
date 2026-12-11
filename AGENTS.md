@@ -2,9 +2,11 @@
 
 ## Architecture
 
-- This is a standalone NiceGUI viewer for fluxcore L2 quality control. The UI
-  in `fluxui/app.py` uses the `FluxProvider` protocol in `fluxui/provider.py`;
-  keep fluxcore and filesystem processing in `LocalProvider`, not the UI.
+- This is a standalone NiceGUI viewer for fluxcore L2 quality control.
+  `fluxui/app.py` orchestrates the page and wires it to the `FluxProvider`
+  protocol. Chart options, browser interactions, config logic, and pane
+  rendering live in the dedicated modules beside it. Keep fluxcore and
+  filesystem processing in `LocalProvider`, not the UI.
 - When changing the provider contract, keep `LocalProvider`, `FakeProvider`,
   callers, and tests consistent. L2 runs are background jobs in the local
   provider, not pipeline tasks.

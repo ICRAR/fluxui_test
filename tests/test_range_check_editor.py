@@ -2,7 +2,7 @@
 
 import unittest
 
-from fluxui.app import (
+from fluxui.config_logic import (
     check_settings_differ,
     datetime_local_input_value,
     range_draft_changes,

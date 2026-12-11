@@ -21,7 +21,14 @@ gitclones/
     ├── fluxui/
     │   ├── __init__.py
     │   ├── __main__.py       # console entry point
-    │   ├── app.py            # UI only
+    │   ├── app.py            # viewer orchestration and page wiring
+    │   ├── chart.py          # pure chart/QC option builders
+    │   ├── chart_interactions.py # ECharts/ZRender range-line behavior
+    │   ├── config_logic.py   # draft/config validation and mutation
+    │   ├── controls.py       # left controls pane
+    │   ├── config_pane.py    # bottom pane shell
+    │   ├── config_editor.py  # bottom check editor behavior
+    │   ├── styles.py         # page-level CSS
     │   ├── provider.py       # FluxProvider Protocol
     │   ├── local_provider.py # fluxcore-backed local provider
     │   └── fixtures/

@@ -10,30 +10,57 @@ import pandas as pd
 import xarray as xr
 from nicegui import ui
 
-from fluxui.app import (
-    RANGE_GREEN,
+import fluxui.app as app_module
+from fluxui.chart import (
     ChartOptions,
     build_chart_options,
     build_qc_summary,
     chart_data_bounds,
+    provider_applied_qc_summary,
+    variable_metadata,
+)
+from fluxui.chart_interactions import (
+    range_drag_javascript,
+    range_line_position_javascript,
+    range_visibility_javascript,
+)
+from fluxui.config_logic import (
     drag_edit_bounds,
     dragged_range_draft,
     effective_range_bounds,
     graph_range_bounds,
     needs_range_chart_refresh,
-    provider_applied_qc_summary,
     range_draft_has_bounds,
-    range_drag_javascript,
-    range_line_position_javascript,
-    range_visibility_javascript,
     splitter_toggle_state,
-    variable_metadata,
 )
 from fluxui.fake_provider import FakeProvider
 from fluxui.provider import AppliedQCSummary, FluxProvider
+from fluxui.theme import RANGE_GREEN
 
 
 class TestSplitterToggleState(unittest.TestCase):
+    def test_app_keeps_compatibility_exports(self) -> None:
+        for name in (
+            "ChartOptions",
+            "CHECK_LABELS",
+            "FALLBACK_GOOD_CODES",
+            "RANGE_GREEN",
+            "EUCALYPTUS",
+            "TAUPE",
+            "build_chart_options",
+            "range_visibility_javascript",
+            "effective_range_bounds",
+            "check_settings_differ",
+            "range_draft_changes",
+            "update_range_overrides",
+            "update_range_enabled",
+            "update_exclude_dates",
+            "add_action_button",
+            "add_help_button",
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(app_module, name))
+
     def test_open_reverse_pane_collapses_to_zero(self) -> None:
         self.assertEqual(splitter_toggle_state(250, 250, (250, 600)), (0, [0, 600]))
 
