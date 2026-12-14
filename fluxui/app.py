@@ -35,6 +35,42 @@ CHECK_LABELS = {
     "dependency_check": "Dependency check",
     "mad_filter": "MAD filter",
 }
+
+
+class _DateWindowRowLabels(TypedDict):
+    title: str
+    empty_text: str
+    help_tooltip: str
+    enable_aria: str
+    enable_tooltip: str
+    add_aria: str
+    remove_aria: str
+
+
+_ABSOLUTE_WINDOW_LABELS: _DateWindowRowLabels = {
+    "title": "Absolute correction",
+    "empty_text": "No absolute corrections",
+    "help_tooltip": "Absolute-correction behavior and applied windows",
+    "enable_aria": "Enable absolute correction window {index} for {variable}",
+    "enable_tooltip": (
+        "Enable or disable this absolute correction on the next L2 run."
+    ),
+    "add_aria": "Add absolute correction for {variable}",
+    "remove_aria": (
+        "Remove absolute correction window {index} for {variable}"
+    ),
+}
+
+_EXCLUSION_WINDOW_LABELS: _DateWindowRowLabels = {
+    "title": "Date exclusions",
+    "empty_text": "No exclusion windows",
+    "help_tooltip": "Date exclusion behavior and applied windows",
+    "enable_aria": "Enable exclusion window {index} for {variable}",
+    "enable_tooltip": "Enable or disable this exclusion window on the next L2 run.",
+    "add_aria": "Add exclusion window for {variable}",
+    "remove_aria": "Remove exclusion window {index} for {variable}",
+}
+
 SILVER = "#C4BBAF"
 TAUPE = "#A5978B"
 MAUVE_BARK = "#5C4742"
@@ -2274,21 +2310,40 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     + "\n".join(details)
                 )
 
-            def render_absolute_rows(
+            def render_date_window_rows(
                 variable: str,
+                drafts: dict[str, list[dict[str, Any]]],
                 initial_windows: list[dict[str, Any]],
-                applied_windows: list[dict[str, Any]],
                 source_text: str,
                 update_group_caption: Callable[[], None],
+                help_text: str,
+                labels: _DateWindowRowLabels,
             ) -> None:
                 window_widgets: list[dict[str, Any]] = []
-                correction_help = applied_absolute_help(applied_windows)
+                add_label = labels["add_aria"].format(variable=variable)
 
-                def persist_absolute_draft(
+                def config_row() -> Any:
+                    return ui.card().classes("w-full px-2 py-1").style(
+                        f"{grid_style} min-width: 0; width: 100%; "
+                        "padding-left: 12px;"
+                    )
+
+                def row_label() -> None:
+                    with ui.row().classes("items-center no-wrap gap-1"):
+                        ui.label(labels["title"]).classes(
+                            "text-sm whitespace-nowrap"
+                        )
+                        add_help_button(
+                            labels["title"],
+                            help_text,
+                            tooltip_text=labels["help_tooltip"],
+                        )
+
+                def persist_draft(
                     variable_name: str,
                     controls: list[dict[str, Any]],
                 ) -> None:
-                    absolute_drafts[variable_name] = [
+                    drafts[variable_name] = [
                         {
                             "start": item["start"].value,
                             "end": item["end"].value,
@@ -2299,72 +2354,44 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     ]
                     update_group_caption()
 
-                def add_absolute_window(
+                def add_window(
                     _event: Any,
                     variable_name: str = variable,
                     widgets: list[dict[str, Any]] = window_widgets,
                 ) -> None:
-                    persist_absolute_draft(variable_name, widgets)
-                    absolute_drafts[variable_name].append(
+                    persist_draft(variable_name, widgets)
+                    drafts[variable_name].append(
                         {"start": "", "end": "", "comment": "", "enabled": True}
                     )
                     render_checks(var_select.value or [])
 
                 if not initial_windows:
-                    with ui.card().classes("w-full px-2 py-1").style(
-                        f"{grid_style} min-width: 0; width: 100%; "
-                        "padding-left: 12px;"
-                    ):
+                    with config_row():
                         ui.label("")
-                        with ui.row().classes("items-center no-wrap gap-1"):
-                            ui.label("Absolute correction").classes(
-                                "text-sm whitespace-nowrap"
-                            )
-                            add_help_button(
-                                "Absolute correction",
-                                correction_help,
-                                tooltip_text=(
-                                    "Absolute-correction behavior and applied "
-                                    "windows"
-                                ),
-                            )
-                        ui.label("No absolute corrections").classes(
+                        row_label()
+                        ui.label(labels["empty_text"]).classes(
                             "text-sm text-gray-500"
                         )
-                        ui.label(source_text).classes("text-sm whitespace-nowrap")
-                        add_button = add_action_button(
-                            "add", f"Add absolute correction for {variable}"
+                        ui.label(source_text).classes(
+                            "text-sm whitespace-nowrap"
                         )
-                        add_button.on_click(add_absolute_window)
+                        add_button = add_action_button("add", add_label)
+                        add_button.on_click(add_window)
                     return
 
                 for window_index, window in enumerate(initial_windows):
-                    with ui.card().classes("w-full px-2 py-1").style(
-                        f"{grid_style} min-width: 0; width: 100%; "
-                        "padding-left: 12px;"
-                    ):
+                    enable_label = labels["enable_aria"].format(
+                        index=window_index + 1, variable=variable
+                    )
+                    remove_label = labels["remove_aria"].format(
+                        index=window_index + 1, variable=variable
+                    )
+                    with config_row():
                         enabled_checkbox = ui.checkbox(
                             value=window.get("enabled", True)
-                        ).props(
-                            f'aria-label="Enable absolute correction window '
-                            f'{window_index + 1} for {variable}"'
-                        )
-                        enabled_checkbox.tooltip(
-                            "Enable or disable this absolute correction "
-                            "on the next L2 run."
-                        )
-                        with ui.row().classes("items-center no-wrap gap-1"):
-                            ui.label("Absolute correction").classes(
-                                "text-sm whitespace-nowrap"
-                            )
-                            add_help_button(
-                                "Absolute correction",
-                                correction_help,
-                                tooltip_text=(
-                                    "Absolute-correction behavior and applied "
-                                    "windows"
-                                ),
-                            )
+                        ).props(f'aria-label="{enable_label}"')
+                        enabled_checkbox.tooltip(labels["enable_tooltip"])
+                        row_label()
                         with ui.row().classes(
                             "w-full items-center no-wrap gap-2"
                         ):
@@ -2390,20 +2417,20 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                             ).props("dense").classes("flex-1 config-input").style(
                                 "min-width: 9rem"
                             )
-                        ui.label(source_text).classes("text-sm whitespace-nowrap")
+                        ui.label(source_text).classes(
+                            "text-sm whitespace-nowrap"
+                        )
                         with ui.row().classes("items-center no-wrap"):
                             remove_button = add_action_button(
-                                "delete_outline",
-                                f"Remove absolute correction window "
-                                f"{window_index + 1} for {variable}",
+                                "delete_outline", remove_label
                             )
 
-                            def persist_absolute_change(
+                            def persist_window_change(
                                 _event: Any,
                                 variable_name: str = variable,
                                 widgets: list[dict[str, Any]] = window_widgets,
                             ) -> None:
-                                persist_absolute_draft(variable_name, widgets)
+                                persist_draft(variable_name, widgets)
 
                             controls = {
                                 "start": start_input,
@@ -2412,29 +2439,44 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 "enabled": enabled_checkbox,
                             }
                             window_widgets.append(controls)
-                            start_input.on_value_change(persist_absolute_change)
-                            end_input.on_value_change(persist_absolute_change)
-                            comment_input.on_value_change(persist_absolute_change)
+                            start_input.on_value_change(persist_window_change)
+                            end_input.on_value_change(persist_window_change)
+                            comment_input.on_value_change(persist_window_change)
                             enabled_checkbox.on_value_change(
-                                persist_absolute_change
+                                persist_window_change
                             )
 
-                            def remove_absolute_window(
+                            def remove_window(
                                 _event: Any,
                                 index: int = window_index,
                                 variable_name: str = variable,
                                 widgets: list[dict[str, Any]] = window_widgets,
                             ) -> None:
                                 widgets.pop(index)
-                                persist_absolute_draft(variable_name, widgets)
+                                persist_draft(variable_name, widgets)
                                 render_checks(var_select.value or [])
 
-                            remove_button.on_click(remove_absolute_window)
+                            remove_button.on_click(remove_window)
                             if window_index == len(initial_windows) - 1:
-                                add_button = add_action_button(
-                                    "add", f"Add absolute correction for {variable}"
-                                )
-                                add_button.on_click(add_absolute_window)
+                                add_button = add_action_button("add", add_label)
+                                add_button.on_click(add_window)
+
+            def render_absolute_rows(
+                variable: str,
+                initial_windows: list[dict[str, Any]],
+                applied_windows: list[dict[str, Any]],
+                source_text: str,
+                update_group_caption: Callable[[], None],
+            ) -> None:
+                render_date_window_rows(
+                    variable,
+                    absolute_drafts,
+                    initial_windows,
+                    source_text,
+                    update_group_caption,
+                    applied_absolute_help(applied_windows),
+                    _ABSOLUTE_WINDOW_LABELS,
+                )
 
             def applied_exclusion_help(
                 windows: list[dict[str, Any]],
@@ -2486,158 +2528,15 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 source_text: str,
                 update_group_caption: Callable[[], None],
             ) -> None:
-                window_widgets: list[dict[str, Any]] = []
-                date_help = applied_exclusion_help(applied_windows)
-
-                def persist_exclusion_draft(
-                    variable_name: str,
-                    controls: list[dict[str, Any]],
-                ) -> None:
-                    exclusion_drafts[variable_name] = [
-                        {
-                            "start": item["start"].value,
-                            "end": item["end"].value,
-                            "comment": item["comment"].value,
-                            "enabled": item["enabled"].value,
-                        }
-                        for item in controls
-                    ]
-                    update_group_caption()
-
-                def add_exclusion_window(
-                    _event: Any,
-                    variable_name: str = variable,
-                    widgets: list[dict[str, Any]] = window_widgets,
-                ) -> None:
-                    persist_exclusion_draft(variable_name, widgets)
-                    exclusion_drafts[variable_name].append(
-                        {"start": "", "end": "", "comment": "", "enabled": True}
-                    )
-                    render_checks(var_select.value or [])
-
-                if not initial_windows:
-                    with ui.card().classes("w-full px-2 py-1").style(
-                        f"{grid_style} min-width: 0; width: 100%; "
-                        "padding-left: 12px;"
-                    ):
-                        ui.label("")
-                        with ui.row().classes("items-center no-wrap gap-1"):
-                            ui.label("Date exclusions").classes(
-                                "text-sm whitespace-nowrap"
-                            )
-                            add_help_button(
-                                "Date exclusions",
-                                date_help,
-                                tooltip_text=(
-                                    "Date exclusion behavior and applied windows"
-                                ),
-                            )
-                        ui.label("No exclusion windows").classes(
-                            "text-sm text-gray-500"
-                        )
-                        ui.label(source_text).classes("text-sm whitespace-nowrap")
-                        add_button = add_action_button(
-                            "add", f"Add exclusion window for {variable}"
-                        )
-                        add_button.on_click(add_exclusion_window)
-                    return
-
-                for window_index, window in enumerate(initial_windows):
-                    with ui.card().classes("w-full px-2 py-1").style(
-                        f"{grid_style} min-width: 0; width: 100%; "
-                        "padding-left: 12px;"
-                    ):
-                        enabled_checkbox = ui.checkbox(
-                            value=window.get("enabled", True)
-                        ).props(
-                            f'aria-label="Enable exclusion window '
-                            f'{window_index + 1} for {variable}"'
-                        )
-                        enabled_checkbox.tooltip(
-                            "Enable or disable this exclusion window "
-                            "on the next L2 run."
-                        )
-                        with ui.row().classes("items-center no-wrap gap-1"):
-                            ui.label("Date exclusions").classes(
-                                "text-sm whitespace-nowrap"
-                            )
-                            add_help_button(
-                                "Date exclusions",
-                                date_help,
-                                tooltip_text=(
-                                    "Date exclusion behavior and applied windows"
-                                ),
-                            )
-                        with ui.row().classes(
-                            "w-full items-center no-wrap gap-2"
-                        ):
-                            start_input = ui.input(
-                                "Start",
-                                value=datetime_local_input_value(
-                                    window.get("start")
-                                ),
-                            ).props("type=datetime-local step=any dense").classes(
-                                "flex-1 config-input"
-                            ).style("min-width: 11rem")
-                            end_input = ui.input(
-                                "End",
-                                value=datetime_local_input_value(
-                                    window.get("end")
-                                ),
-                            ).props("type=datetime-local step=any dense").classes(
-                                "flex-1 config-input"
-                            ).style("min-width: 11rem")
-                            comment_input = ui.input(
-                                "Reason",
-                                value=str(window.get("comment") or ""),
-                            ).props("dense").classes("flex-1 config-input").style(
-                                "min-width: 9rem"
-                            )
-                        ui.label(source_text).classes("text-sm whitespace-nowrap")
-                        with ui.row().classes("items-center no-wrap"):
-                            remove_button = add_action_button(
-                                "delete_outline",
-                                f"Remove exclusion window {window_index + 1} "
-                                f"for {variable}",
-                            )
-
-                            def persist_exclusion_change(
-                                _event: Any,
-                                variable_name: str = variable,
-                                widgets: list[dict[str, Any]] = window_widgets,
-                            ) -> None:
-                                persist_exclusion_draft(variable_name, widgets)
-
-                            controls = {
-                                "start": start_input,
-                                "end": end_input,
-                                "comment": comment_input,
-                                "enabled": enabled_checkbox,
-                            }
-                            window_widgets.append(controls)
-                            start_input.on_value_change(persist_exclusion_change)
-                            end_input.on_value_change(persist_exclusion_change)
-                            comment_input.on_value_change(
-                                persist_exclusion_change
-                            )
-                            enabled_checkbox.on_value_change(persist_exclusion_change)
-
-                            def remove_exclusion_window(
-                                _event: Any,
-                                index: int = window_index,
-                                variable_name: str = variable,
-                                widgets: list[dict[str, Any]] = window_widgets,
-                            ) -> None:
-                                widgets.pop(index)
-                                persist_exclusion_draft(variable_name, widgets)
-                                render_checks(var_select.value or [])
-
-                            remove_button.on_click(remove_exclusion_window)
-                            if window_index == len(initial_windows) - 1:
-                                add_button = add_action_button(
-                                    "add", f"Add exclusion window for {variable}"
-                                )
-                                add_button.on_click(add_exclusion_window)
+                render_date_window_rows(
+                    variable,
+                    exclusion_drafts,
+                    initial_windows,
+                    source_text,
+                    update_group_caption,
+                    applied_exclusion_help(applied_windows),
+                    _EXCLUSION_WINDOW_LABELS,
+                )
 
             with checks_editor:
                 if not variables:
