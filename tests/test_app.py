@@ -514,8 +514,15 @@ class TestRangeCheckGraph(unittest.TestCase):
 
         self.assertEqual(chart._props["range-bounds"], {"lower": -5.0, "upper": 10.0})
         self.assertIn("expandAtEdge(group, boundName)", source)
-        self.assertIn("chart.setOption({", source)
-        self.assertIn("yAxis: { min, max }", source)
+        logic_source = (
+            Path(__file__)
+            .parents[1]
+            .joinpath("fluxui", "range_chart_logic.js")
+            .read_text(encoding="utf-8")
+        )
+        self.assertIn("component.chart.setOption({", logic_source)
+        self.assertIn("yAxis: { min, max }", logic_source)
+        self.assertIn("expandAtEdge(this, group, boundName)", source)
         self.assertNotIn("__fluxuiRange", source)
 
     def test_range_component_updates_without_resetting_data_zoom(self) -> None:
@@ -610,6 +617,51 @@ class TestRangeCheckGraph(unittest.TestCase):
             },
         )
         self.assertEqual(state["bounds"]["upper"], 28.0)
+
+    def test_range_chart_logic_updates_edge_bounds(self) -> None:
+        module_path = (
+            Path(__file__)
+            .parents[1]
+            .joinpath("fluxui", "range_chart_logic.js")
+            .resolve()
+        )
+        script = f"""
+        const module = await import({json.dumps(module_path.as_uri())});
+        const options = [];
+        const axis = {{min: -25, max: 50}};
+        const chart = {{
+          getOption: () => ({{yAxis: [axis]}}),
+          convertToPixel: (_axis, value) => 100 - value,
+          setOption: value => options.push(value)
+        }};
+        const component = {{
+          chart,
+          dragging: true,
+          lastExpansion: 0,
+          pointerY: -10,
+          expansionFrame: null,
+          expansionTimer: null,
+          rangeBounds: {{lower: -25, upper: 50}}
+        }};
+        global.cancelAnimationFrame = () => {{}};
+        global.requestAnimationFrame = callback => {{
+          callback();
+          return 1;
+        }};
+        global.performance = {{now: () => 1000}};
+        module.expandAtEdge(component, {{id: 'range-upper'}}, 'upper');
+        console.log(JSON.stringify(options.at(-1)));
+        """
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        option = json.loads(result.stdout)
+
+        self.assertGreater(option["yAxis"]["max"], 50)
+        self.assertEqual(option["yAxis"]["min"], -25)
 
     def test_hidden_ranges_clear_axis_limits_without_data(self) -> None:
         chart = RangeChart({}, {"lower": -5.0, "upper": 10.0}, None, False, "Fco2")

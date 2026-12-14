@@ -1,4 +1,9 @@
 import { axisBounds } from "./range_math.js";
+import {
+  expandAxisAtPixel,
+  pixelAtValue,
+  valueAtPixel,
+} from "./range_math.js";
 
 export function syncRange(component) {
   if (!component.chart || !component.rangeBounds || component.dragging) return;
@@ -65,6 +70,110 @@ export function finishRangeDrag(component, group, groupName) {
     variable: component.rangeVariable,
     chartId: component.chartId,
   });
+}
+
+export function onRangeDrag(component, group, event) {
+  if (!component.chart || !component.rangeBounds) return;
+  const boundName = group.id === "range-lower" ? "lower" : "upper";
+  component.draggedBound = boundName;
+  component.pointerY = event.offsetY;
+  component.dragValue =
+    Math.round(
+      component.chart.convertFromPixel({ yAxisIndex: 0 }, group.y) * 100,
+    ) / 100;
+  component.expandAtEdge(group, boundName);
+}
+
+export function expandAtEdge(
+  component,
+  group,
+  boundName,
+  requestFrame = requestAnimationFrame,
+  schedule = setTimeout,
+) {
+  cancelAnimationFrame(component.expansionFrame);
+  component.expansionFrame = requestFrame(() => {
+    if (!component.dragging || !component.chart) return;
+    const now = performance.now();
+    if (now - (component.lastExpansion || 0) < 100) return;
+    const axis = component.chart.getOption().yAxis[0];
+    let min = Number(axis.min);
+    let max = Number(axis.max);
+    const top = component.chart.convertToPixel({ yAxisIndex: 0 }, max);
+    const bottom = component.chart.convertToPixel({ yAxisIndex: 0 }, min);
+    const expansion = expandAxisAtPixel(
+      min,
+      max,
+      top,
+      bottom,
+      component.pointerY,
+    );
+    min = expansion.min;
+    max = expansion.max;
+    const anchorY = expansion.anchorY;
+    if (expansion.direction === null) {
+      cancelExpansionTimer(component);
+      const pointerValue = valueAtPixel(
+        min,
+        max,
+        top,
+        bottom,
+        component.pointerY,
+      );
+      component.rangeBounds[boundName] =
+        Math.round(pointerValue * 100) / 100;
+      component.chart.setOption({
+        graphic: [
+          {
+            elements: [
+              { id: `range-${boundName}`, top: component.pointerY },
+            ],
+          },
+        ],
+      });
+      return;
+    }
+
+    const value = valueAtPixel(min, max, top, bottom, anchorY);
+    component.rangeBounds[boundName] = Math.round(value * 100) / 100;
+    const otherName = boundName === "lower" ? "upper" : "lower";
+    const otherY = pixelAtValue(
+      min,
+      max,
+      top,
+      bottom,
+      component.rangeBounds[otherName],
+    );
+    component.chart.setOption({
+      yAxis: { min, max },
+      graphic: [
+        {
+          elements: [
+            { id: `range-${boundName}`, top: anchorY },
+            { id: `range-${otherName}`, top: otherY },
+          ],
+        },
+      ],
+    });
+    component.lastExpansion = now;
+    if (expansion.direction && !component.expansionTimer) {
+      component.expansionTimer = schedule(() => {
+        component.expansionTimer = null;
+        expandAtEdge(component, group, boundName, requestFrame, schedule);
+      }, 100);
+    }
+  });
+}
+
+export function cancelExpansionTimer(component) {
+  if (component.expansionTimer) clearTimeout(component.expansionTimer);
+  component.expansionTimer = null;
+}
+
+export function cancelExpansion(component) {
+  cancelAnimationFrame(component.expansionFrame);
+  component.expansionFrame = null;
+  cancelExpansionTimer(component);
 }
 
 function rangeElement(name, grid, y) {
