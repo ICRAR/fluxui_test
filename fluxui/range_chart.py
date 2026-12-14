@@ -52,22 +52,3 @@ class RangeChart(EChart, component="range_chart.js", default_classes="nicegui-ec
         self._props["range-data-bounds"] = data_bounds
         self._props["range-visible"] = visible
         self.update()
-
-    @property
-    def axis_bounds(self) -> dict[str, float | None]:
-        """Return the current explicit range axes for Python-side tests."""
-        values: list[float] = []
-        data_bounds = self._props.get("range-data-bounds")
-        if data_bounds:
-            values.extend(data_bounds)
-        bounds = self._props.get("range-bounds")
-        if self._props.get("range-visible") and bounds:
-            values.extend((bounds["lower"], bounds["upper"]))
-        if not values:
-            return {"min": None, "max": None}
-        minimum = min(values)
-        maximum = max(values)
-        padding = (maximum - minimum) * 0.05
-        if padding == 0:
-            padding = max(abs(minimum) * 0.05, 1.0)
-        return {"min": minimum - padding, "max": maximum + padding}

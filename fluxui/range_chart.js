@@ -1,4 +1,10 @@
 import { echarts, loadEchartsGL } from "nicegui-echart";
+import {
+  axisBounds,
+  expandAxisAtPixel,
+  pixelAtValue,
+  valueAtPixel,
+} from "./range_math.js";
 
 const DATA_KEYS = new Set([
   "data",
@@ -102,19 +108,6 @@ export default {
         }
       }
     },
-    axisBounds() {
-      const bounds = [this.rangeBounds?.lower, this.rangeBounds?.upper];
-      const data = this.rangeDataBounds || [];
-      const values = [...data, ...(this.rangeVisible ? bounds : [])].filter(
-        Number.isFinite,
-      );
-      if (!values.length) return { min: null, max: null };
-      const min = Math.min(...values);
-      const max = Math.max(...values);
-      let padding = (max - min) * 0.05;
-      if (padding === 0) padding = Math.max(Math.abs(min) * 0.05, 1);
-      return { min: min - padding, max: max + padding };
-    },
     syncRange() {
       if (!this.chart || !this.rangeBounds) return;
       if (this.dragging) return;
@@ -131,7 +124,11 @@ export default {
         this.rangeBounds.upper,
       );
       this.chart.setOption({
-        yAxis: this.axisBounds(),
+        yAxis: axisBounds(
+          this.rangeDataBounds,
+          this.rangeBounds,
+          this.rangeVisible,
+        ),
         graphic: [
           {
             elements: [
@@ -198,21 +195,25 @@ export default {
         let max = Number(axis.max);
         const top = this.chart.convertToPixel({ yAxisIndex: 0 }, max);
         const bottom = this.chart.convertToPixel({ yAxisIndex: 0 }, min);
-        const span = max - min;
-        let anchorY = this.pointerY;
-        let direction = null;
-        if (this.pointerY < top) {
-          direction = "upper";
-          max += span * 0.01;
-          anchorY = top;
-        } else if (this.pointerY > bottom) {
-          direction = "lower";
-          min -= span * 0.01;
-          anchorY = bottom;
-        } else {
+        const expansion = expandAxisAtPixel(
+          min,
+          max,
+          top,
+          bottom,
+          this.pointerY,
+        );
+        min = expansion.min;
+        max = expansion.max;
+        const anchorY = expansion.anchorY;
+        if (expansion.direction === null) {
           this.cancelExpansionTimer();
-          const pointerValue =
-            min + ((bottom - this.pointerY) / (bottom - top)) * (max - min);
+          const pointerValue = valueAtPixel(
+            min,
+            max,
+            top,
+            bottom,
+            this.pointerY,
+          );
           this.rangeBounds[boundName] = Math.round(pointerValue * 100) / 100;
           this.chart.setOption({
             graphic: [
@@ -221,12 +222,16 @@ export default {
           });
           return;
         }
-        const height = bottom - top;
-        const value = min + ((bottom - anchorY) / height) * (max - min);
+        const value = valueAtPixel(min, max, top, bottom, anchorY);
         this.rangeBounds[boundName] = Math.round(value * 100) / 100;
         const otherName = boundName === "lower" ? "upper" : "lower";
-        const otherY = bottom -
-          ((this.rangeBounds[otherName] - min) / (max - min)) * height;
+        const otherY = pixelAtValue(
+          min,
+          max,
+          top,
+          bottom,
+          this.rangeBounds[otherName],
+        );
         this.chart.setOption({
           yAxis: { min, max },
           graphic: [
@@ -239,7 +244,7 @@ export default {
           ],
         });
         this.lastExpansion = now;
-        if (direction && !this.expansionTimer) {
+        if (expansion.direction && !this.expansionTimer) {
           this.expansionTimer = setTimeout(() => {
             this.expansionTimer = null;
             this.expandAtEdge(group, boundName);

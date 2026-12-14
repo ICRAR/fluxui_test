@@ -534,7 +534,38 @@ class TestRangeCheckGraph(unittest.TestCase):
     def test_hidden_ranges_clear_axis_limits_without_data(self) -> None:
         chart = RangeChart({}, {"lower": -5.0, "upper": 10.0}, None, False, "Fco2")
 
-        self.assertEqual(chart.axis_bounds, {"min": None, "max": None})
+        self.assertIsNone(chart._props["range-data-bounds"])
+        self.assertFalse(chart._props["range-visible"])
+
+    def test_range_math_helpers_cover_axis_and_pixel_conversion(self) -> None:
+        module_path = (
+            Path(__file__)
+            .parents[1]
+            .joinpath("fluxui", "range_math.js")
+            .resolve()
+        )
+        script = f"""
+        const module = await import({json.dumps(module_path.as_uri())});
+        const bounds = module.axisBounds([-10, 40], {{lower: -25, upper: 50}}, true);
+        const value = module.valueAtPixel(-25, 75, 0, 100, 25);
+        const pixel = module.pixelAtValue(-25, 75, 0, 100, value);
+        const expansion = module.expandAxisAtPixel(-25, 75, 0, 100, -5);
+        console.log(JSON.stringify({{bounds, value, pixel, expansion}}));
+        """
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        values = json.loads(result.stdout)
+
+        self.assertLess(values["bounds"]["min"], -25)
+        self.assertGreater(values["bounds"]["max"], 50)
+        self.assertAlmostEqual(values["value"], 50.0)
+        self.assertAlmostEqual(values["pixel"], 25.0)
+        self.assertEqual(values["expansion"]["direction"], "upper")
+        self.assertGreater(values["expansion"]["max"], 75)
 
     def test_graph_uses_applied_bounds_after_draft_is_cleared(self) -> None:
         resolved = {
