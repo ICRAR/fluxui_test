@@ -514,6 +514,7 @@ class TestRangeCheckGraph(unittest.TestCase):
 
         self.assertEqual(chart._props["range-bounds"], {"lower": -5.0, "upper": 10.0})
         self.assertIn("expandAtEdge(group, boundName)", source)
+        self.assertNotIn('from "./range_', source)
         logic_source = (
             Path(__file__)
             .parents[1]
