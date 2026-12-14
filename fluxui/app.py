@@ -44,10 +44,19 @@ class _DateWindowLabels(TypedDict):
     help_description: str
     missing_applied_help: str
     empty_applied_help: str
+    draft_source_text: str
+    site_source_text: str
+    no_source_text: str
     enable_aria: str
     enable_tooltip: str
     add_aria: str
     remove_aria: str
+
+
+class _DateWindowRowState(TypedDict):
+    initial_windows: list[dict[str, Any]]
+    applied_windows: list[dict[str, Any]]
+    source_text: str
 
 
 _ABSOLUTE_WINDOW_LABELS: _DateWindowLabels = {
@@ -67,6 +76,9 @@ _ABSOLUTE_WINDOW_LABELS: _DateWindowLabels = {
     "empty_applied_help": (
         "No absolute correction was applied to the loaded dataset."
     ),
+    "draft_source_text": "Site config (draft)",
+    "site_source_text": "Site config",
+    "no_source_text": "No site config",
     "enable_aria": "Enable absolute correction window {index} for {variable}",
     "enable_tooltip": (
         "Enable or disable this absolute correction on the next L2 run."
@@ -92,6 +104,9 @@ _EXCLUSION_WINDOW_LABELS: _DateWindowLabels = {
     "empty_applied_help": (
         "No date exclusions were applied to the loaded dataset."
     ),
+    "draft_source_text": "Site override (draft)",
+    "site_source_text": "Site override",
+    "no_source_text": "No site override",
     "enable_aria": "Enable exclusion window {index} for {variable}",
     "enable_tooltip": "Enable or disable this exclusion window on the next L2 run.",
     "add_aria": "Add exclusion window for {variable}",
@@ -134,6 +149,53 @@ def applied_window_help(
         + "\n\nApplied to the loaded dataset:\n"
         + "\n".join(details)
     )
+
+
+def current_date_windows(
+    variable: str,
+    field: str,
+    drafts: dict[str, list[dict[str, Any]]],
+    overrides: dict[str, Any],
+) -> list[dict[str, Any]]:
+    draft_windows = drafts.get(variable)
+    if draft_windows is not None:
+        return draft_windows
+    saved_windows: list[dict[str, Any]] = (
+        (overrides.get(variable) or {}).get(field, []) or []
+    )
+    return saved_windows
+
+
+def date_window_row_state(
+    variable: str,
+    field: str,
+    drafts: dict[str, list[dict[str, Any]]],
+    overrides: dict[str, Any],
+    applied_map: dict[str, list[dict[str, Any]]] | None,
+    labels: _DateWindowLabels,
+) -> _DateWindowRowState:
+    saved_windows: list[dict[str, Any]] = (
+        (overrides.get(variable) or {}).get(field, []) or []
+    )
+    draft_windows = drafts.get(variable)
+    initial_windows = (
+        draft_windows
+        if draft_windows is not None
+        else [dict(window) for window in saved_windows]
+    )
+    applied_windows: list[dict[str, Any]] = (applied_map or {}).get(variable, [])
+    source_text = (
+        labels["draft_source_text"]
+        if draft_windows is not None
+        else labels["site_source_text"]
+        if saved_windows
+        else labels["no_source_text"]
+    )
+    return {
+        "initial_windows": initial_windows,
+        "applied_windows": applied_windows,
+        "source_text": source_text,
+    }
 
 
 SILVER = "#C4BBAF"
@@ -1950,21 +2012,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 if not range_enabled:
                     current_range = None
 
-                draft_windows = exclusion_drafts.get(variable)
-                if draft_windows is not None:
-                    current_windows = draft_windows
-                else:
-                    current_windows = (
-                        (overrides.get(variable) or {}).get("exclude_dates") or []
-                    )
-
-                draft_absolutes = absolute_drafts.get(variable)
-                if draft_absolutes is not None:
-                    current_absolutes = draft_absolutes
-                else:
-                    current_absolutes = (
-                        (overrides.get(variable) or {}).get("absolute") or []
-                    )
+                current_windows = current_date_windows(
+                    variable, "exclude_dates", exclusion_drafts, overrides
+                )
+                current_absolutes = current_date_windows(
+                    variable, "absolute", absolute_drafts, overrides
+                )
                 return check_settings_differ(
                     current_range,
                     current_windows,
@@ -2566,46 +2619,30 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     and site_range is None
                                     and applied_range is None
                                 )
-                                saved_windows = (overrides.get(variable) or {}).get(
-                                    "exclude_dates", []
-                                ) or []
-                                draft_windows = exclusion_drafts.get(variable)
-                                initial_windows = (
-                                    draft_windows
-                                    if draft_windows is not None
-                                    else [dict(window) for window in saved_windows]
+                                exclusion_state = date_window_row_state(
+                                    variable,
+                                    "exclude_dates",
+                                    exclusion_drafts,
+                                    overrides,
+                                    applied_exclusions,
+                                    _EXCLUSION_WINDOW_LABELS,
                                 )
-                                applied_windows = (applied_exclusions or {}).get(
-                                    variable, []
+                                absolute_state = date_window_row_state(
+                                    variable,
+                                    "absolute",
+                                    absolute_drafts,
+                                    overrides,
+                                    applied_absolutes,
+                                    _ABSOLUTE_WINDOW_LABELS,
                                 )
-                                source_text = (
-                                    "Site override (draft)"
-                                    if draft_windows is not None
-                                    else "Site override"
-                                    if saved_windows
-                                    else "No site override"
-                                )
-                                saved_absolutes = (
-                                    overrides.get(variable) or {}
-                                ).get("absolute", []) or []
-                                draft_absolutes = absolute_drafts.get(variable)
-                                initial_absolutes = (
-                                    draft_absolutes
-                                    if draft_absolutes is not None
-                                    else [
-                                        dict(window) for window in saved_absolutes
-                                    ]
-                                )
-                                applied_absolute_windows = (
-                                    applied_absolutes or {}
-                                ).get(variable, [])
-                                absolute_source_text = (
-                                    "Site config (draft)"
-                                    if draft_absolutes is not None
-                                    else "Site config"
-                                    if saved_absolutes
-                                    else "No site config"
-                                )
+                                initial_windows = exclusion_state["initial_windows"]
+                                applied_windows = exclusion_state["applied_windows"]
+                                source_text = exclusion_state["source_text"]
+                                initial_absolutes = absolute_state["initial_windows"]
+                                applied_absolute_windows = absolute_state[
+                                    "applied_windows"
+                                ]
+                                absolute_source_text = absolute_state["source_text"]
                                 caption_parts = []
                                 if initial_absolutes:
                                     count = len(initial_absolutes)

@@ -8,6 +8,8 @@ from fluxui.app import (
     _EXCLUSION_WINDOW_LABELS,
     applied_window_help,
     check_settings_differ,
+    current_date_windows,
+    date_window_row_state,
     datetime_local_input_value,
     range_draft_changes,
     selected_check_variables,
@@ -73,6 +75,92 @@ class TestAppliedWindowHelp(unittest.TestCase):
             "2. unbounded to 2025-02-01T00:00\n"
             "3. unbounded to unbounded",
         )
+
+
+class TestCurrentDateWindows(unittest.TestCase):
+    def test_prefers_draft_windows_including_empty_drafts(self) -> None:
+        overrides = {
+            "Fco2": {
+                "exclude_dates": [{"start": "2025-01-01", "end": "2025-01-02"}]
+            }
+        }
+        self.assertEqual(
+            current_date_windows(
+                "Fco2",
+                "exclude_dates",
+                {"Fco2": []},
+                overrides,
+            ),
+            [],
+        )
+
+    def test_falls_back_to_saved_windows(self) -> None:
+        saved = [{"start": "2025-01-01", "end": "2025-01-02"}]
+        self.assertEqual(
+            current_date_windows(
+                "Fco2",
+                "exclude_dates",
+                {},
+                {"Fco2": {"exclude_dates": saved}},
+            ),
+            saved,
+        )
+
+    def test_returns_empty_without_draft_or_saved_windows(self) -> None:
+        self.assertEqual(
+            current_date_windows("Fco2", "absolute", {}, {}),
+            [],
+        )
+
+
+class TestDateWindowRowState(unittest.TestCase):
+    def test_draft_state_uses_draft_source_label(self) -> None:
+        draft = [{"start": "2025-01-01", "end": None, "enabled": True}]
+        state = date_window_row_state(
+            "Fco2",
+            "exclude_dates",
+            {"Fco2": draft},
+            {
+                "Fco2": {
+                    "exclude_dates": [{"start": "2024-01-01", "end": None}]
+                }
+            },
+            None,
+            _EXCLUSION_WINDOW_LABELS,
+        )
+        self.assertEqual(state["initial_windows"], draft)
+        self.assertEqual(state["applied_windows"], [])
+        self.assertEqual(state["source_text"], "Site override (draft)")
+
+    def test_saved_state_copies_initial_windows(self) -> None:
+        saved = [{"start": "2025-01-01", "end": None}]
+        state = date_window_row_state(
+            "Fco2",
+            "absolute",
+            {},
+            {"Fco2": {"absolute": saved}},
+            {"Fco2": [{"start": "2025-01-02", "end": None}]},
+            _ABSOLUTE_WINDOW_LABELS,
+        )
+        self.assertEqual(state["initial_windows"], saved)
+        self.assertIsNot(state["initial_windows"], saved)
+        self.assertIsNot(state["initial_windows"][0], saved[0])
+        self.assertEqual(
+            state["applied_windows"], [{"start": "2025-01-02", "end": None}]
+        )
+        self.assertEqual(state["source_text"], "Site config")
+
+    def test_missing_saved_state_uses_no_site_label(self) -> None:
+        state = date_window_row_state(
+            "Fco2",
+            "exclude_dates",
+            {},
+            {},
+            None,
+            _EXCLUSION_WINDOW_LABELS,
+        )
+        self.assertEqual(state["initial_windows"], [])
+        self.assertEqual(state["source_text"], "No site override")
 
 
 class TestAppliedCheckComparison(unittest.TestCase):
