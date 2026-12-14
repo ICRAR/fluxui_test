@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from .theme import RANGE_GREEN
+from .types import GraphicElement
 
 
-def _range_graphic_elements(variable: str) -> list[dict[str, Any]]:
+def _range_graphic_elements(variable: str) -> list[GraphicElement]:
     """Build draggable green lower/upper bound lines for the chart."""
-    elements: list[dict[str, Any]] = []
+    elements: list[GraphicElement] = []
     for bound_name, label in (("lower", "Lower bound"), ("upper", "Upper bound")):
         elements.append(
             {

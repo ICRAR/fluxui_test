@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from nicegui import ui
+from nicegui.elements.button import Button
+from nicegui.elements.label import Label
+from nicegui.elements.number import Number
 
 from .chart import chart_data_bounds
 from .config_logic import (
@@ -16,6 +19,7 @@ from .config_logic import (
     range_draft_has_bounds,
 )
 from .ui_common import add_action_button, add_help_button
+from .ui_types import RangeRowState
 from .viewer_state import RangeDraft
 
 if TYPE_CHECKING:
@@ -87,7 +91,7 @@ def render_range_row(
             "Site override" if source == "site" else "Fluxcore default"
         )
 
-    state: dict[str, Any] = {"use_default": use_default}
+    state = RangeRowState(use_default=use_default)
     enabled = (
         draft.get("enabled", True)
         if draft is not None
@@ -153,15 +157,17 @@ def render_range_row(
         def persist_bound_change(
             bound: str,
             variable_name: str = variable,
-            row_state: dict[str, Any] = state,
+            row_state: RangeRowState = state,
         ) -> None:
             other = "upper" if bound == "lower" else "lower"
-            edited_value = row_state[bound].value
-            other_value = row_state[other].value
+            edited_control = lower_input if bound == "lower" else upper_input
+            other_control = upper_input if bound == "lower" else lower_input
+            edited_value = edited_control.value
+            other_value = other_control.value
             if edited_value is not None:
                 edited_value = round(float(edited_value), 2)
-                if row_state[bound].value != edited_value:
-                    row_state[bound].set_value(edited_value)
+                if edited_control.value != edited_value:
+                    edited_control.set_value(edited_value)
             if other_value is not None:
                 other_value = float(other_value)
             values = {bound: edited_value, other: other_value}
@@ -178,7 +184,7 @@ def render_range_row(
                 )
                 return
             range_drafts[variable_name] = RangeDraft(
-                use_default=row_state["use_default"],
+                use_default=bool(row_state["use_default"]),
                 lower=lower,
                 upper=upper,
                 edited_bound=bound,
@@ -232,12 +238,12 @@ def render_range_row(
 
         def persist_draft(
             variable_name: str = variable,
-            row_state: dict[str, Any] = state,
+            row_state: RangeRowState = state,
         ) -> None:
-            lower = row_state["lower"].value
-            upper = row_state["upper"].value
+            lower = lower_input.value
+            upper = upper_input.value
             range_drafts[variable_name] = RangeDraft(
-                use_default=row_state["use_default"],
+                use_default=bool(row_state["use_default"]),
                 lower=lower,
                 upper=upper,
                 enabled=bool(enabled_checkbox.value),
@@ -246,7 +252,7 @@ def render_range_row(
             refresh()
 
         def persist_input_change(
-            _event: Any,
+            _event: object,
             bound: str,
         ) -> None:
             persist_bound_change(bound)
@@ -271,9 +277,9 @@ def render_range_row(
             )
 
             def toggle_range_visibility(
-                _event: Any,
+                _event: object,
                 variable_name: str = variable,
-                button: Any = visibility_button,
+                button: Button = visibility_button,
             ) -> None:
                 visible = not range_visibility.get(variable_name, True)
                 range_visibility[variable_name] = visible
@@ -320,12 +326,12 @@ def render_range_row(
                 )
 
                 def enable_override(
-                    _event: Any,
-                    row_state: dict[str, Any] = state,
-                    lower: Any = lower_input,
-                    upper: Any = upper_input,
-                    button: Any = override_button,
-                    label: Any = source_label,
+                    _event: object,
+                    row_state: RangeRowState = state,
+                    lower: Number = lower_input,
+                    upper: Number = upper_input,
+                    button: Button = override_button,
+                    label: Label = source_label,
                     variable_name: str = variable,
                 ) -> None:
                     row_state["use_default"] = False
@@ -335,8 +341,8 @@ def render_range_row(
                     label.set_text("Site override (draft)")
                     range_drafts[variable_name] = RangeDraft(
                         use_default=False,
-                        lower=lower.value,
-                        upper=upper.value,
+                        lower=float(lower.value) if lower.value is not None else None,
+                        upper=float(upper.value) if upper.value is not None else None,
                         enabled=bool(enabled_checkbox.value),
                     )
                     update_group_caption()
@@ -357,13 +363,13 @@ def render_range_row(
                 )
 
                 def reset_override(
-                    _event: Any,
-                    row_state: dict[str, Any] = state,
-                    lower: Any = lower_input,
-                    upper: Any = upper_input,
-                    label: Any = source_label,
-                    inherited: dict[str, Any] | None = default,
-                    save_draft: Any = persist_draft,
+                    _event: object,
+                    row_state: RangeRowState = state,
+                    lower: Number = lower_input,
+                    upper: Number = upper_input,
+                    label: Label = source_label,
+                    inherited: dict[str, float] | None = default,
+                    save_draft: Callable[[], None] = persist_draft,
                 ) -> None:
                     row_state["use_default"] = True
                     if inherited is not None:

@@ -39,5 +39,21 @@ class QCSummaryRow(TypedDict):
     flagged_pct: str
 
 
+class GraphicElement(TypedDict, total=False):
+    id: str
+    type: str
+    draggable: str
+    left: int
+    top: int | str
+    bounding: str
+    cursor: str
+    z: int
+    tooltip: dict[str, object]
+    children: list[GraphicElement]
+    shape: dict[str, int]
+    style: dict[str, object]
+    z2: int
+
+
 class JobStatusLabel(Protocol):
     def set_text(self, text: str) -> object: ...

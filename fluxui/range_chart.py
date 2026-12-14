@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Self
+from typing import Self
 
 from nicegui.elements.echart import EChart
 from nicegui.events import GenericEventArguments, Handler, handle_event
@@ -13,7 +13,7 @@ class RangeChart(EChart, component="range_chart.js", default_classes="nicegui-ec
 
     def __init__(
         self,
-        options: dict[str, Any],
+        options: dict[str, object],
         bounds: dict[str, float] | None,
         data_bounds: tuple[float, float] | None,
         visible: bool,

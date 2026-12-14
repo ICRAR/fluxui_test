@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from nicegui import ui
+from nicegui.elements.button import Button
 
 from .theme import TERRACOTTA_CLAY
 
@@ -28,7 +27,7 @@ def add_help_button(
     button.on_click(dialog.open)
 
 
-def add_action_button(icon: str, label: str) -> Any:
+def add_action_button(icon: str, label: str) -> Button:
     """Render a compact, accessible icon button for a check-row action."""
     button = (
         ui.button(icon=icon)

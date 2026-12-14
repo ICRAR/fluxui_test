@@ -10,6 +10,8 @@ from nicegui import ui
 
 from .config_logic import datetime_local_input_value
 from .ui_common import add_action_button, add_help_button
+from .ui_types import ExclusionRowControls
+from .viewer_state import ExclusionDraft
 
 if TYPE_CHECKING:
     from .config_editor import ConfigEditor
@@ -71,20 +73,20 @@ def render_exclusion_rows(
 ) -> None:
     exclusion_drafts = editor.state.exclusion_drafts
     var_select = editor.variable_control
-    window_widgets: list[dict[str, Any]] = []
+    window_widgets: list[ExclusionRowControls] = []
     date_help = applied_exclusion_help(editor, applied_windows)
 
     def persist_exclusion_draft(
         variable_name: str,
-        controls: list[dict[str, Any]],
+        controls: list[ExclusionRowControls],
     ) -> None:
         exclusion_drafts[variable_name] = [
-            {
-                "start": item["start"].value,
-                "end": item["end"].value,
-                "comment": item["comment"].value,
-                "enabled": item["enabled"].value,
-            }
+            ExclusionDraft(
+                start=item.start.value,
+                end=item.end.value,
+                comment=str(item.comment.value or ""),
+                enabled=bool(item.enabled.value),
+            )
             for item in controls
         ]
         update_group_caption()
@@ -92,11 +94,16 @@ def render_exclusion_rows(
     def add_exclusion_window(
         _event: Any,
         variable_name: str = variable,
-        widgets: list[dict[str, Any]] = window_widgets,
+        widgets: list[ExclusionRowControls] = window_widgets,
     ) -> None:
         persist_exclusion_draft(variable_name, widgets)
         exclusion_drafts[variable_name].append(
-            {"start": "", "end": "", "comment": "", "enabled": True}
+            ExclusionDraft(
+                start="",
+                end="",
+                comment="",
+                enabled=True,
+            )
         )
         editor.render(var_select.value or [])
 
@@ -187,18 +194,18 @@ def render_exclusion_rows(
                 )
 
                 def persist_exclusion_change(
-                    _event: Any,
+                    _event: object,
                     variable_name: str = variable,
-                    widgets: list[dict[str, Any]] = window_widgets,
+                    widgets: list[ExclusionRowControls] = window_widgets,
                 ) -> None:
                     persist_exclusion_draft(variable_name, widgets)
 
-                controls = {
-                    "start": start_input,
-                    "end": end_input,
-                    "comment": comment_input,
-                    "enabled": enabled_checkbox,
-                }
+                controls = ExclusionRowControls(
+                    start_input,
+                    end_input,
+                    comment_input,
+                    enabled_checkbox,
+                )
                 window_widgets.append(controls)
                 start_input.on_value_change(persist_exclusion_change)
                 end_input.on_value_change(persist_exclusion_change)
@@ -208,10 +215,10 @@ def render_exclusion_rows(
                 enabled_checkbox.on_value_change(persist_exclusion_change)
 
                 def remove_exclusion_window(
-                    _event: Any,
+                    _event: object,
                     index: int = window_index,
                     variable_name: str = variable,
-                    widgets: list[dict[str, Any]] = window_widgets,
+                    widgets: list[ExclusionRowControls] = window_widgets,
                 ) -> None:
                     widgets.pop(index)
                     persist_exclusion_draft(variable_name, widgets)
