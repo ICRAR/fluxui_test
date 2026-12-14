@@ -37,20 +37,36 @@ CHECK_LABELS = {
 }
 
 
-class _DateWindowRowLabels(TypedDict):
+class _DateWindowLabels(TypedDict):
     title: str
     empty_text: str
     help_tooltip: str
+    help_description: str
+    missing_applied_help: str
+    empty_applied_help: str
     enable_aria: str
     enable_tooltip: str
     add_aria: str
     remove_aria: str
 
 
-_ABSOLUTE_WINDOW_LABELS: _DateWindowRowLabels = {
+_ABSOLUTE_WINDOW_LABELS: _DateWindowLabels = {
     "title": "Absolute correction",
     "empty_text": "No absolute corrections",
     "help_tooltip": "Absolute-correction behavior and applied windows",
+    "help_description": (
+        "Replaces values by their absolute value within each window. "
+        "Bounds are inclusive local times without timezone offsets. "
+        "A blank bound is unbounded; if both are blank, every record "
+        "is corrected. Corrections run before linear and wind-direction "
+        "corrections and before all checks."
+    ),
+    "missing_applied_help": (
+        "Applied correction details were not recorded for this dataset."
+    ),
+    "empty_applied_help": (
+        "No absolute correction was applied to the loaded dataset."
+    ),
     "enable_aria": "Enable absolute correction window {index} for {variable}",
     "enable_tooltip": (
         "Enable or disable this absolute correction on the next L2 run."
@@ -61,15 +77,64 @@ _ABSOLUTE_WINDOW_LABELS: _DateWindowRowLabels = {
     ),
 }
 
-_EXCLUSION_WINDOW_LABELS: _DateWindowRowLabels = {
+_EXCLUSION_WINDOW_LABELS: _DateWindowLabels = {
     "title": "Date exclusions",
     "empty_text": "No exclusion windows",
     "help_tooltip": "Date exclusion behavior and applied windows",
+    "help_description": (
+        "Bounds are inclusive local times without timezone offsets. "
+        "A blank bound is unbounded; if both are blank, all dates "
+        "are excluded."
+    ),
+    "missing_applied_help": (
+        "Applied exclusion details were not recorded for this dataset."
+    ),
+    "empty_applied_help": (
+        "No date exclusions were applied to the loaded dataset."
+    ),
     "enable_aria": "Enable exclusion window {index} for {variable}",
     "enable_tooltip": "Enable or disable this exclusion window on the next L2 run.",
     "add_aria": "Add exclusion window for {variable}",
     "remove_aria": "Remove exclusion window {index} for {variable}",
 }
+
+
+def applied_window_help(
+    applied_windows: list[dict[str, Any]],
+    applied_metadata: dict[str, Any] | None,
+    labels: _DateWindowLabels,
+) -> str:
+    description = labels["help_description"]
+    if applied_metadata is None:
+        return description + "\n\n" + labels["missing_applied_help"]
+    if not applied_windows:
+        return description + "\n\n" + labels["empty_applied_help"]
+
+    details = []
+    for index, window in enumerate(applied_windows, start=1):
+        start_value = window.get("start")
+        end_value = window.get("end")
+        start_text = (
+            start_value.isoformat(sep=" ")
+            if isinstance(start_value, datetime)
+            else str(start_value or "unbounded")
+        )
+        end_text = (
+            end_value.isoformat(sep=" ")
+            if isinstance(end_value, datetime)
+            else str(end_value or "unbounded")
+        )
+        detail = f"{index}. {start_text} to {end_text}"
+        comment = window.get("comment")
+        if comment:
+            detail += f" — {comment}"
+        details.append(detail)
+    return (
+        description
+        + "\n\nApplied to the loaded dataset:\n"
+        + "\n".join(details)
+    )
+
 
 SILVER = "#C4BBAF"
 TAUPE = "#A5978B"
@@ -2264,52 +2329,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
                             reset_button.on_click(reset_override)
 
-            def applied_absolute_help(
-                windows: list[dict[str, Any]],
-            ) -> str:
-                description = (
-                    "Replaces values by their absolute value within each window. "
-                    "Bounds are inclusive local times without timezone offsets. "
-                    "A blank bound is unbounded; if both are blank, every record "
-                    "is corrected. Corrections run before linear and wind-direction "
-                    "corrections and before all checks."
-                )
-                if applied_absolutes is None:
-                    return description + (
-                        "\n\nApplied correction details were not recorded for "
-                        "this dataset."
-                    )
-                if not windows:
-                    return description + (
-                        "\n\nNo absolute correction was applied to the loaded "
-                        "dataset."
-                    )
-
-                details = []
-                for index, window in enumerate(windows, start=1):
-                    start_value = window.get("start")
-                    end_value = window.get("end")
-                    start_text = (
-                        start_value.isoformat(sep=" ")
-                        if isinstance(start_value, datetime)
-                        else str(start_value or "unbounded")
-                    )
-                    end_text = (
-                        end_value.isoformat(sep=" ")
-                        if isinstance(end_value, datetime)
-                        else str(end_value or "unbounded")
-                    )
-                    detail = f"{index}. {start_text} to {end_text}"
-                    comment = window.get("comment")
-                    if comment:
-                        detail += f" — {comment}"
-                    details.append(detail)
-                return (
-                    description
-                    + "\n\nApplied to the loaded dataset:\n"
-                    + "\n".join(details)
-                )
-
             def render_date_window_rows(
                 variable: str,
                 drafts: dict[str, list[dict[str, Any]]],
@@ -2317,7 +2336,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 source_text: str,
                 update_group_caption: Callable[[], None],
                 help_text: str,
-                labels: _DateWindowRowLabels,
+                labels: _DateWindowLabels,
             ) -> None:
                 window_widgets: list[dict[str, Any]] = []
                 add_label = labels["add_aria"].format(variable=variable)
@@ -2474,51 +2493,12 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     initial_windows,
                     source_text,
                     update_group_caption,
-                    applied_absolute_help(applied_windows),
+                    applied_window_help(
+                        applied_windows,
+                        applied_absolutes,
+                        _ABSOLUTE_WINDOW_LABELS,
+                    ),
                     _ABSOLUTE_WINDOW_LABELS,
-                )
-
-            def applied_exclusion_help(
-                windows: list[dict[str, Any]],
-            ) -> str:
-                description = (
-                    "Bounds are inclusive local times without timezone offsets. "
-                    "A blank bound is unbounded; if both are blank, all dates "
-                    "are excluded."
-                )
-                if applied_exclusions is None:
-                    return description + (
-                        "\n\nApplied exclusion details were not recorded for "
-                        "this dataset."
-                    )
-                if not windows:
-                    return description + (
-                        "\n\nNo date exclusions were applied to the loaded dataset."
-                    )
-
-                details = []
-                for index, window in enumerate(windows, start=1):
-                    start_value = window.get("start")
-                    end_value = window.get("end")
-                    start_text = (
-                        start_value.isoformat(sep=" ")
-                        if isinstance(start_value, datetime)
-                        else str(start_value or "unbounded")
-                    )
-                    end_text = (
-                        end_value.isoformat(sep=" ")
-                        if isinstance(end_value, datetime)
-                        else str(end_value or "unbounded")
-                    )
-                    detail = f"{index}. {start_text} to {end_text}"
-                    comment = window.get("comment")
-                    if comment:
-                        detail += f" — {comment}"
-                    details.append(detail)
-                return (
-                    description
-                    + "\n\nApplied to the loaded dataset:\n"
-                    + "\n".join(details)
                 )
 
             def render_exclusion_rows(
@@ -2534,7 +2514,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     initial_windows,
                     source_text,
                     update_group_caption,
-                    applied_exclusion_help(applied_windows),
+                    applied_window_help(
+                        applied_windows,
+                        applied_exclusions,
+                        _EXCLUSION_WINDOW_LABELS,
+                    ),
                     _EXCLUSION_WINDOW_LABELS,
                 )
 

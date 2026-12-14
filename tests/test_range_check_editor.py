@@ -1,8 +1,12 @@
-"""Tests for preparing site-specific range-check overrides."""
+"""Tests for range-check and date-window configuration helpers."""
 
 import unittest
+from datetime import datetime
 
 from fluxui.app import (
+    _ABSOLUTE_WINDOW_LABELS,
+    _EXCLUSION_WINDOW_LABELS,
+    applied_window_help,
     check_settings_differ,
     datetime_local_input_value,
     range_draft_changes,
@@ -25,6 +29,49 @@ class TestDateTimeLocalInputValue(unittest.TestCase):
         self.assertEqual(
             datetime_local_input_value("2025-01-01 10:30:45+08:00"),
             "2025-01-01T10:30:45",
+        )
+
+
+class TestAppliedWindowHelp(unittest.TestCase):
+    def test_reports_missing_metadata_for_absolute_corrections(self) -> None:
+        self.assertEqual(
+            applied_window_help([], None, _ABSOLUTE_WINDOW_LABELS),
+            "Replaces values by their absolute value within each window. "
+            "Bounds are inclusive local times without timezone offsets. "
+            "A blank bound is unbounded; if both are blank, every record "
+            "is corrected. Corrections run before linear and wind-direction "
+            "corrections and before all checks.\n\n"
+            "Applied correction details were not recorded for this dataset.",
+        )
+
+    def test_reports_no_applied_exclusions(self) -> None:
+        self.assertEqual(
+            applied_window_help([], {}, _EXCLUSION_WINDOW_LABELS),
+            "Bounds are inclusive local times without timezone offsets. "
+            "A blank bound is unbounded; if both are blank, all dates "
+            "are excluded.\n\n"
+            "No date exclusions were applied to the loaded dataset.",
+        )
+
+    def test_formats_applied_windows_with_comments_and_blank_bounds(self) -> None:
+        windows = [
+            {
+                "start": datetime(2025, 1, 1, 10, 30),
+                "end": None,
+                "comment": "calibration",
+            },
+            {"start": None, "end": "2025-02-01T00:00"},
+            {"start": "", "end": ""},
+        ]
+        self.assertEqual(
+            applied_window_help(windows, {}, _EXCLUSION_WINDOW_LABELS),
+            "Bounds are inclusive local times without timezone offsets. "
+            "A blank bound is unbounded; if both are blank, all dates "
+            "are excluded.\n\n"
+            "Applied to the loaded dataset:\n"
+            "1. 2025-01-01 10:30:00 to unbounded — calibration\n"
+            "2. unbounded to 2025-02-01T00:00\n"
+            "3. unbounded to unbounded",
         )
 
 
