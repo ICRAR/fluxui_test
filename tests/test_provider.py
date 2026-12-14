@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from fluxcore.services.metadata.qc_config_schema import (
+    AbsoluteCorrectionSpec,
     ExcludeDatesSpec,
     FlagCheckSpec,
     MADFilterSpec,
@@ -114,6 +115,27 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(
             summary["dataset_id"],
             self.provider.open_dataset("TestSite", "L2").attrs["qc_summary_id"],
+        )
+
+    def test_absolute_corrections_are_resolved_and_recorded(self) -> None:
+        """Applied metadata excludes disabled corrections but keeps enabled ones."""
+        corrections = [
+            {"start": "2025-01-01", "comment": "signed values"},
+            {"start": "2025-01-02", "enabled": False},
+        ]
+        self.provider.save_l2_config(
+            "TestSite", {"Fco2": {"absolute": corrections}}
+        )
+        self.provider.submit_run("TestSite", "L2", "build")
+        self.assertEqual(
+            self.provider.applied_absolute_corrections("TestSite"),
+            {"Fco2": [{"start": "2025-01-01", "comment": "signed values"}]},
+        )
+        self.assertEqual(
+            self.provider.resolved_l2_config("TestSite")["Fco2"]["fields"][
+                "absolute"
+            ]["value"],
+            corrections,
         )
 
     def test_export_nc(self) -> None:
@@ -317,6 +339,12 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 "    range_check:\n"
                 "      lower: -2.0\n"
                 "      upper: 30.0\n"
+                "    # absolute comment\n"
+                "    absolute:\n"
+                "      # window comment\n"
+                "      - start: 2024-06-01 00:00:00\n"
+                "        end: 2024-07-01 00:00:00\n"
+                "        comment: signed values\n"
                 "    dependency_check: [Ta_2m]\n",
                 encoding="utf-8",
             )
@@ -331,6 +359,13 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 {
                     "Fco2": {
                         "range_check": {"lower": -1.0, "upper": 25.0},
+                        "absolute": [
+                            {
+                                "start": "2024-06-01 00:00:00",
+                                "end": "2024-07-01 00:00:00",
+                                "comment": "signed values",
+                            }
+                        ],
                         "dependency_check": ["Ta_2m"],
                     }
                 },
@@ -340,6 +375,9 @@ class TestYamlCommentPreservation(unittest.TestCase):
             text = config.read_text(encoding="utf-8")
             self.assertIn("# keep me", text)
             self.assertIn("# range comment", text)
+            self.assertIn("# absolute comment", text)
+            self.assertIn("# window comment", text)
+            self.assertIn("signed values", text)
             self.assertIn("site: TestSite", text)
             self.assertIn("paths: {}", text)
             self.assertIn("dependency_check:", text)
@@ -453,6 +491,13 @@ class TestYamlCommentPreservation(unittest.TestCase):
                                 comment="sensor failure",
                             )
                         ],
+                        absolute=[
+                            AbsoluteCorrectionSpec(
+                                start=datetime(2024, 6, 1),
+                                end=datetime(2024, 7, 1),
+                                comment="signed values",
+                            )
+                        ],
                     )
                 },
             )
@@ -466,6 +511,13 @@ class TestYamlCommentPreservation(unittest.TestCase):
                                 start=datetime(2025, 1, 1),
                                 end=datetime(2025, 1, 2, 12, 30),
                                 comment="sensor failure",
+                            )
+                        ],
+                        absolute=[
+                            AbsoluteCorrectionSpec(
+                                start=datetime(2024, 6, 1),
+                                end=datetime(2024, 7, 1),
+                                comment="signed values",
                             )
                         ],
                         flag_check=FlagCheckSpec(source=["diag"], reject=[1.0]),
@@ -497,6 +549,19 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertEqual(
                 provider.applied_exclude_dates("TestSite"), expected_exclusions
             )
+            expected_absolute = {
+                "Fco2": [
+                    {
+                        "start": "2024-06-01T00:00:00",
+                        "end": "2024-07-01T00:00:00",
+                        "comment": "signed values",
+                    }
+                ]
+            }
+            self.assertEqual(
+                provider.applied_absolute_corrections("TestSite"),
+                expected_absolute,
+            )
             metadata = json.loads(
                 (root / "processed" / "TestSite_L2_variables.json").read_text(
                     encoding="utf-8"
@@ -504,6 +569,9 @@ class TestYamlCommentPreservation(unittest.TestCase):
             )
             self.assertEqual(metadata["range_checks"], expected)
             self.assertEqual(metadata["exclude_dates"], expected_exclusions)
+            self.assertEqual(
+                metadata["absolute_corrections"], expected_absolute
+            )
             summary = provider.applied_qc_summary("TestSite")
             self.assertIsNotNone(summary)
             assert summary is not None
@@ -527,6 +595,7 @@ class TestYamlCommentPreservation(unittest.TestCase):
             provider = LocalProvider(data_root=tmp)
             self.assertIsNone(provider.applied_range_checks("TestSite"))
             self.assertIsNone(provider.applied_exclude_dates("TestSite"))
+            self.assertIsNone(provider.applied_absolute_corrections("TestSite"))
             self.assertIsNone(provider.applied_qc_summary("TestSite"))
 
     def test_summary_metadata_is_optional_but_invalid_data_is_rejected(self) -> None:
@@ -644,6 +713,56 @@ class TestEnabledChecks(unittest.TestCase):
                     applied_summary["checks"]["Fco2"],
                     ["range_check", "exclude_dates"],
                 )
+
+    def test_build_applies_enabled_absolute_corrections_only(self) -> None:
+        """Disabled absolute windows stay in the draft but do not correct data."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(
+                data_root=root,
+                config_root=root / "configs",
+                metadata_root=root / "meta",
+            )
+            times = pd.date_range("2025-01-01", periods=4, freq="30min")
+            l1 = xr.Dataset(
+                {"Fco2": ("time", [-1.0, -2.0, -3.0, -4.0])},
+                coords={"time": times},
+                attrs={"time_step": 30},
+            )
+            config = {
+                "Fco2": {
+                    "range_check_enabled": False,
+                    "absolute": [
+                        {
+                            "start": "2025-01-01 00:00",
+                            "end": "2025-01-01 00:30",
+                            "comment": "signed values",
+                            "enabled": True,
+                        },
+                        {
+                            "start": "2025-01-01 01:00",
+                            "end": "2025-01-01 01:30",
+                            "comment": "disabled window",
+                            "enabled": False,
+                        },
+                    ],
+                }
+            }
+            provider.save_l2_config("TestSite", config)
+            with mock.patch.object(provider, "ensure_l1", return_value=l1):
+                resolved = provider.resolved_l2_config("TestSite")
+                self.assertEqual(
+                    len(resolved["Fco2"]["fields"]["absolute"]["value"]), 2
+                )
+                l2 = provider._build_l2("TestSite")
+                self.assertEqual(l2["Fco2"].values.tolist(), [1.0, 2.0, -3.0, -4.0])
+                self.assertEqual(l2["Fco2_QCFlag"].values.tolist(), [10, 10, 0, 0])
+                applied = provider.applied_absolute_corrections("TestSite")
+                self.assertIsNotNone(applied)
+                assert applied is not None
+                self.assertEqual(len(applied["Fco2"]), 1)
+                self.assertEqual(applied["Fco2"][0]["comment"], "signed values")
+                self.assertEqual(provider.load_l2_config("TestSite"), config)
 
     def test_overlapping_checks_count_only_final_recorded_cause(self) -> None:
         """Exclusions overwrite the range cause, so range_check counts zero."""

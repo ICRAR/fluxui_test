@@ -30,6 +30,7 @@ class FakeProvider:
         self.jobs: dict[str, dict[str, Any]] = {}
         self._applied_ranges: dict[str, dict[str, Any]] | None = None
         self._applied_exclusions: dict[str, list[dict[str, Any]]] | None = None
+        self._applied_absolutes: dict[str, list[dict[str, Any]]] | None = None
         self._applied_summary: AppliedQCSummary | None = None
         self._dataset_revision = 0
 
@@ -52,6 +53,9 @@ class FakeProvider:
         exclusions = self.config.get("Fco2", {}).get("exclude_dates")
         if exclusions:
             fields["exclude_dates"] = {"value": exclusions, "source": "site"}
+        corrections = self.config.get("Fco2", {}).get("absolute")
+        if corrections:
+            fields["absolute"] = {"value": corrections, "source": "site"}
         return {
             "Fco2": {
                 "fields": fields
@@ -71,6 +75,16 @@ class FakeProvider:
         return {
             name: [dict(window) for window in windows]
             for name, windows in self._applied_exclusions.items()
+        }
+
+    def applied_absolute_corrections(
+        self, site: str
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        if self._applied_absolutes is None:
+            return None
+        return {
+            name: [dict(window) for window in windows]
+            for name, windows in self._applied_absolutes.items()
         }
 
     def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
@@ -119,6 +133,17 @@ class FakeProvider:
             for variable, spec in self.config.items()
             if any(
                 window.get("enabled", True) for window in spec.get("exclude_dates", [])
+            )
+        }
+        self._applied_absolutes = {
+            variable: [
+                {key: value for key, value in window.items() if key != "enabled"}
+                for window in spec["absolute"]
+                if window.get("enabled", True)
+            ]
+            for variable, spec in self.config.items()
+            if any(
+                window.get("enabled", True) for window in spec.get("absolute", [])
             )
         }
         self._dataset_revision += 1

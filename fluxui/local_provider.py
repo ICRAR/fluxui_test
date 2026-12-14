@@ -47,7 +47,12 @@ FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
 
 def _load_ui_qc_config(
     site: str, config_dir: Path
-) -> tuple[SiteQCConfig, dict[str, bool], dict[str, list[bool]]]:
+) -> tuple[
+    SiteQCConfig,
+    dict[str, bool],
+    dict[str, list[bool]],
+    dict[str, list[bool]],
+]:
     """Validate UI switches separately from fluxcore's strict QC schema.
 
     This duplicates fluxcore.load_qc_config's loading and validation. If
@@ -55,10 +60,11 @@ def _load_ui_qc_config(
     """
     path = config_dir / f"{site}.yml"
     if not path.exists():
-        return SiteQCConfig(site_name=site, variables={}), {}, {}
+        return SiteQCConfig(site_name=site, variables={}), {}, {}, {}
     data = read_yml(file_path=path, enforce_unique_keys=True) or {}
     range_enabled: dict[str, bool] = {}
     exclusions_enabled: dict[str, list[bool]] = {}
+    absolutes_enabled: dict[str, list[bool]] = {}
     variables = data.get("variables")
     if isinstance(variables, dict):
         for variable, spec in variables.items():
@@ -82,6 +88,21 @@ def _load_ui_qc_config(
                         )
                     switches.append(enabled)
                 exclusions_enabled[variable] = switches
+            corrections = spec.get("absolute")
+            if isinstance(corrections, list):
+                switches = []
+                for window in corrections:
+                    if not isinstance(window, dict):
+                        switches.append(True)
+                        continue
+                    enabled = window.pop("enabled", True)
+                    if not isinstance(enabled, bool):
+                        raise ValueError(
+                            f"{variable}: absolute correction enabled must be "
+                            "a boolean"
+                        )
+                    switches.append(enabled)
+                absolutes_enabled[variable] = switches
     schema = QCConfigSchema.model_validate(data)
     if schema.site != site:
         raise ValueError(
@@ -91,6 +112,7 @@ def _load_ui_qc_config(
         SiteQCConfig(site_name=site, variables=dict(schema.variables)),
         range_enabled,
         exclusions_enabled,
+        absolutes_enabled,
     )
 
 
@@ -98,6 +120,7 @@ def _enabled_qc_config(
     resolved: SiteQCConfig,
     range_enabled: dict[str, bool],
     exclusions_enabled: dict[str, list[bool]],
+    absolutes_enabled: dict[str, list[bool]],
 ) -> SiteQCConfig:
     """Remove disabled checks after resolving defaults, without altering drafts.
 
@@ -119,6 +142,15 @@ def _enabled_qc_config(
                 if enabled
             ]
             updates["exclude_dates"] = windows or None
+        if spec.absolute is not None and variable in absolutes_enabled:
+            windows = [
+                window
+                for window, enabled in zip(
+                    spec.absolute, absolutes_enabled[variable], strict=True
+                )
+                if enabled
+            ]
+            updates["absolute"] = windows or None
         variables[variable] = spec.model_copy(update=updates)
     return SiteQCConfig(site_name=resolved.site_name, variables=variables)
 
@@ -372,7 +404,7 @@ class LocalProvider:
 
     def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
         l1 = self.ensure_l1(site)
-        qc, _, _ = _load_ui_qc_config(site, self._active_l2_dir(site))
+        qc, _, _, _ = _load_ui_qc_config(site, self._active_l2_dir(site))
         dependency_defaults = load_dependency_defaults()
         range_defaults = load_range_defaults()
         resolved = resolve_qc_config(qc, dependency_defaults, range_defaults, l1)
@@ -475,6 +507,17 @@ class LocalProvider:
             payload = json.loads(path.read_text(encoding="utf-8"))
         return payload.get("exclude_dates")
 
+    def applied_absolute_corrections(
+        self, site: str
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """Return absolute corrections recorded when this site's L2 file was built."""
+        path = self.processed_dir / f"{site}_L2_variables.json"
+        with self._lock:
+            if not path.exists():
+                return None
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        return payload.get("absolute_corrections")
+
     def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
         """Return the QC summary snapshot, if the build recorded one."""
         path = self.processed_dir / f"{site}_L2_variables.json"
@@ -560,7 +603,11 @@ class LocalProvider:
             for field, value in spec.items():
                 node[field] = (
                     _update_yaml_node(node[field], value)
-                    if field in node and field in {"range_check", "exclude_dates"}
+                    if field in node and field in {
+                        "range_check",
+                        "exclude_dates",
+                        "absolute",
+                    }
                     else value
                 )
             for field in list(node.keys()):
@@ -635,14 +682,18 @@ class LocalProvider:
         messages.append(f"L1: {l1.sizes['time']} records")
 
         qc_dir = config_dir if config_dir is not None else self._active_l2_dir(site)
-        qc, range_enabled, exclusions_enabled = _load_ui_qc_config(site, qc_dir)
+        qc, range_enabled, exclusions_enabled, absolutes_enabled = (
+            _load_ui_qc_config(site, qc_dir)
+        )
         resolved = resolve_qc_config(
             qc,
             load_dependency_defaults(),
             load_range_defaults(),
             l1,
         )
-        resolved = _enabled_qc_config(resolved, range_enabled, exclusions_enabled)
+        resolved = _enabled_qc_config(
+            resolved, range_enabled, exclusions_enabled, absolutes_enabled
+        )
         messages.append(
             f"Applying QC to {len(resolved.variables)} configured variables"
         )
@@ -665,6 +716,7 @@ class LocalProvider:
     ) -> dict[str, Any]:
         range_checks = {}
         exclude_dates = {}
+        absolute_corrections = {}
         for variable, spec in resolved.variables.items():
             if spec.range_check is not None:
                 site_spec = qc.variables.get(variable)
@@ -682,6 +734,10 @@ class LocalProvider:
                 exclude_dates[variable] = [
                     window.model_dump(mode="json") for window in spec.exclude_dates
                 ]
+            if spec.absolute is not None:
+                absolute_corrections[variable] = [
+                    window.model_dump(mode="json") for window in spec.absolute
+                ]
         return {
             "site": site,
             "processing_level": ds.attrs.get("processing_level", "L2"),
@@ -692,6 +748,7 @@ class LocalProvider:
             "variables": variable_metadata(ds),
             "range_checks": range_checks,
             "exclude_dates": exclude_dates,
+            "absolute_corrections": absolute_corrections,
             "qc_summary": {
                 "dataset_id": ds.attrs["qc_summary_id"],
                 "flag_codes": dict(QC_FLAG_CODES),

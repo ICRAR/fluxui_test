@@ -163,17 +163,19 @@ def update_range_enabled(
     return updated
 
 
-def update_exclude_dates(
+def _update_date_windows(
     config: dict[str, Any],
     changes: dict[str, list[dict[str, Any]]],
+    field: str,
+    entry_label: str,
 ) -> dict[str, Any]:
-    """Update site exclusion windows without disturbing other variable checks."""
+    """Update date-window entries without disturbing other variable checks."""
     updated = deepcopy(config)
     for variable, windows in changes.items():
         if not windows:
             spec = updated.get(variable)
             if spec is not None:
-                spec.pop("exclude_dates", None)
+                spec.pop(field, None)
                 if not spec:
                     updated.pop(variable)
             continue
@@ -189,7 +191,7 @@ def update_exclude_dates(
                     )
                 except (TypeError, ValueError) as exc:
                     raise ValueError(
-                        f"{variable}: exclusion window {index} has an invalid "
+                        f"{variable}: {entry_label} {index} has an invalid "
                         f"{name} date"
                     ) from exc
 
@@ -200,12 +202,12 @@ def update_exclude_dates(
                     reversed_bounds = start > end
                 except TypeError as exc:
                     raise ValueError(
-                        f"{variable}: exclusion window {index} must use "
+                        f"{variable}: {entry_label} {index} must use "
                         "compatible time zones"
                     ) from exc
                 if reversed_bounds:
                     raise ValueError(
-                        f"{variable}: exclusion window {index} start must be "
+                        f"{variable}: {entry_label} {index} start must be "
                         "on or before its end"
                     )
 
@@ -219,8 +221,26 @@ def update_exclude_dates(
                 result["enabled"] = False
             normalized.append(result)
 
-        updated.setdefault(variable, {})["exclude_dates"] = normalized
+        updated.setdefault(variable, {})[field] = normalized
     return updated
+
+
+def update_exclude_dates(
+    config: dict[str, Any],
+    changes: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Update site exclusion windows without disturbing other variable checks."""
+    return _update_date_windows(config, changes, "exclude_dates", "exclusion window")
+
+
+def update_absolute_corrections(
+    config: dict[str, Any],
+    changes: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Update absolute-correction windows without disturbing other checks."""
+    return _update_date_windows(
+        config, changes, "absolute", "absolute correction window"
+    )
 
 
 def datetime_local_input_value(value: date | datetime | str | None) -> str:
@@ -248,7 +268,7 @@ def _normalized_exclusion_bound(value: Any) -> datetime | None:
     return parsed.replace(tzinfo=None)
 
 
-def _exclusion_windows_signature(
+def _date_windows_signature(
     windows: list[dict[str, Any]],
 ) -> set[tuple[datetime | None, datetime | None]]:
     return {
@@ -266,6 +286,8 @@ def check_settings_differ(
     current_exclusions: list[dict[str, Any]],
     applied_range: dict[str, Any] | None,
     applied_exclusions: list[dict[str, Any]],
+    current_corrections: list[dict[str, Any]] | None = None,
+    applied_corrections: list[dict[str, Any]] | None = None,
 ) -> bool:
     """Compare effective check behavior, excluding metadata like source/comments."""
     current_bounds = (
@@ -278,9 +300,12 @@ def check_settings_differ(
         if applied_range is not None
         else None
     )
-    return current_bounds != applied_bounds or (
-        _exclusion_windows_signature(current_exclusions)
-        != _exclusion_windows_signature(applied_exclusions)
+    return (
+        current_bounds != applied_bounds
+        or _date_windows_signature(current_exclusions)
+        != _date_windows_signature(applied_exclusions)
+        or _date_windows_signature(current_corrections or [])
+        != _date_windows_signature(applied_corrections or [])
     )
 
 
@@ -1751,9 +1776,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         resolved_config = provider.resolved_l2_config(site)
         applied_ranges = provider.applied_range_checks(site)
         applied_exclusions = provider.applied_exclude_dates(site)
+        applied_absolutes = provider.applied_absolute_corrections(site)
         applied_summary = provider_applied_qc_summary(provider, site)
         range_drafts: dict[str, dict[str, Any]] = {}
         exclusion_drafts: dict[str, list[dict[str, Any]]] = {}
+        absolute_drafts: dict[str, list[dict[str, Any]]] = {}
         range_visibility: dict[str, bool] = {}
         chart_ref: dict[str, Any] = {}
         chart_has_range_graphics: dict[str, bool] = {}
@@ -1762,7 +1789,11 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         def render_checks(selected: str | list[str] | None) -> None:
             nonlocal overrides
             checks_editor.clear()
-            if applied_ranges is None or applied_exclusions is None:
+            if (
+                applied_ranges is None
+                or applied_exclusions is None
+                or applied_absolutes is None
+            ):
                 applied_status.set_text(
                     "Some applied check details were not recorded for this "
                     "dataset. Run L2 to record them."
@@ -1775,12 +1806,16 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             variables = selected_check_variables(selected)
             grid_style = (
                 "min-width: max(100%, 1200px); display: grid; "
-                "grid-template-columns: 72px 175px minmax(36rem, 1fr) 160px 100px; "
+                "grid-template-columns: 72px 200px minmax(36rem, 1fr) 160px 100px; "
                 "align-items: center; column-gap: 8px;"
             )
 
             def variable_settings_differ(variable: str) -> bool:
-                if applied_ranges is None or applied_exclusions is None:
+                if (
+                    applied_ranges is None
+                    or applied_exclusions is None
+                    or applied_absolutes is None
+                ):
                     return False
 
                 fields = resolved_config.get(variable, {}).get("fields", {})
@@ -1821,11 +1856,21 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     current_windows = (
                         (overrides.get(variable) or {}).get("exclude_dates") or []
                     )
+
+                draft_absolutes = absolute_drafts.get(variable)
+                if draft_absolutes is not None:
+                    current_absolutes = draft_absolutes
+                else:
+                    current_absolutes = (
+                        (overrides.get(variable) or {}).get("absolute") or []
+                    )
                 return check_settings_differ(
                     current_range,
                     current_windows,
                     applied_ranges.get(variable),
                     applied_exclusions.get(variable, []),
+                    current_corrections=current_absolutes,
+                    applied_corrections=applied_absolutes.get(variable, []),
                 )
 
             def render_range_row(
@@ -2183,6 +2228,214 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
                             reset_button.on_click(reset_override)
 
+            def applied_absolute_help(
+                windows: list[dict[str, Any]],
+            ) -> str:
+                description = (
+                    "Replaces values by their absolute value within each window. "
+                    "Bounds are inclusive local times without timezone offsets. "
+                    "A blank bound is unbounded; if both are blank, every record "
+                    "is corrected. Corrections run before linear and wind-direction "
+                    "corrections and before all checks."
+                )
+                if applied_absolutes is None:
+                    return description + (
+                        "\n\nApplied correction details were not recorded for "
+                        "this dataset."
+                    )
+                if not windows:
+                    return description + (
+                        "\n\nNo absolute correction was applied to the loaded "
+                        "dataset."
+                    )
+
+                details = []
+                for index, window in enumerate(windows, start=1):
+                    start_value = window.get("start")
+                    end_value = window.get("end")
+                    start_text = (
+                        start_value.isoformat(sep=" ")
+                        if isinstance(start_value, datetime)
+                        else str(start_value or "unbounded")
+                    )
+                    end_text = (
+                        end_value.isoformat(sep=" ")
+                        if isinstance(end_value, datetime)
+                        else str(end_value or "unbounded")
+                    )
+                    detail = f"{index}. {start_text} to {end_text}"
+                    comment = window.get("comment")
+                    if comment:
+                        detail += f" — {comment}"
+                    details.append(detail)
+                return (
+                    description
+                    + "\n\nApplied to the loaded dataset:\n"
+                    + "\n".join(details)
+                )
+
+            def render_absolute_rows(
+                variable: str,
+                initial_windows: list[dict[str, Any]],
+                applied_windows: list[dict[str, Any]],
+                source_text: str,
+                update_group_caption: Callable[[], None],
+            ) -> None:
+                window_widgets: list[dict[str, Any]] = []
+                correction_help = applied_absolute_help(applied_windows)
+
+                def persist_absolute_draft(
+                    variable_name: str,
+                    controls: list[dict[str, Any]],
+                ) -> None:
+                    absolute_drafts[variable_name] = [
+                        {
+                            "start": item["start"].value,
+                            "end": item["end"].value,
+                            "comment": item["comment"].value,
+                            "enabled": item["enabled"].value,
+                        }
+                        for item in controls
+                    ]
+                    update_group_caption()
+
+                def add_absolute_window(
+                    _event: Any,
+                    variable_name: str = variable,
+                    widgets: list[dict[str, Any]] = window_widgets,
+                ) -> None:
+                    persist_absolute_draft(variable_name, widgets)
+                    absolute_drafts[variable_name].append(
+                        {"start": "", "end": "", "comment": "", "enabled": True}
+                    )
+                    render_checks(var_select.value or [])
+
+                if not initial_windows:
+                    with ui.card().classes("w-full px-2 py-1").style(
+                        f"{grid_style} min-width: 0; width: 100%; "
+                        "padding-left: 12px;"
+                    ):
+                        ui.label("")
+                        with ui.row().classes("items-center no-wrap gap-1"):
+                            ui.label("Absolute correction").classes(
+                                "text-sm whitespace-nowrap"
+                            )
+                            add_help_button(
+                                "Absolute correction",
+                                correction_help,
+                                tooltip_text=(
+                                    "Absolute-correction behavior and applied "
+                                    "windows"
+                                ),
+                            )
+                        ui.label("No absolute corrections").classes(
+                            "text-sm text-gray-500"
+                        )
+                        ui.label(source_text).classes("text-sm whitespace-nowrap")
+                        add_button = add_action_button(
+                            "add", f"Add absolute correction for {variable}"
+                        )
+                        add_button.on_click(add_absolute_window)
+                    return
+
+                for window_index, window in enumerate(initial_windows):
+                    with ui.card().classes("w-full px-2 py-1").style(
+                        f"{grid_style} min-width: 0; width: 100%; "
+                        "padding-left: 12px;"
+                    ):
+                        enabled_checkbox = ui.checkbox(
+                            value=window.get("enabled", True)
+                        ).props(
+                            f'aria-label="Enable absolute correction window '
+                            f'{window_index + 1} for {variable}"'
+                        )
+                        enabled_checkbox.tooltip(
+                            "Enable or disable this absolute correction "
+                            "on the next L2 run."
+                        )
+                        with ui.row().classes("items-center no-wrap gap-1"):
+                            ui.label("Absolute correction").classes(
+                                "text-sm whitespace-nowrap"
+                            )
+                            add_help_button(
+                                "Absolute correction",
+                                correction_help,
+                                tooltip_text=(
+                                    "Absolute-correction behavior and applied "
+                                    "windows"
+                                ),
+                            )
+                        with ui.row().classes(
+                            "w-full items-center no-wrap gap-2"
+                        ):
+                            start_input = ui.input(
+                                "Start",
+                                value=datetime_local_input_value(
+                                    window.get("start")
+                                ),
+                            ).props("type=datetime-local step=any dense").classes(
+                                "flex-1 config-input"
+                            ).style("min-width: 11rem")
+                            end_input = ui.input(
+                                "End",
+                                value=datetime_local_input_value(
+                                    window.get("end")
+                                ),
+                            ).props("type=datetime-local step=any dense").classes(
+                                "flex-1 config-input"
+                            ).style("min-width: 11rem")
+                            comment_input = ui.input(
+                                "Reason",
+                                value=str(window.get("comment") or ""),
+                            ).props("dense").classes("flex-1 config-input").style(
+                                "min-width: 9rem"
+                            )
+                        ui.label(source_text).classes("text-sm whitespace-nowrap")
+                        with ui.row().classes("items-center no-wrap"):
+                            remove_button = add_action_button(
+                                "delete_outline",
+                                f"Remove absolute correction window "
+                                f"{window_index + 1} for {variable}",
+                            )
+
+                            def persist_absolute_change(
+                                _event: Any,
+                                variable_name: str = variable,
+                                widgets: list[dict[str, Any]] = window_widgets,
+                            ) -> None:
+                                persist_absolute_draft(variable_name, widgets)
+
+                            controls = {
+                                "start": start_input,
+                                "end": end_input,
+                                "comment": comment_input,
+                                "enabled": enabled_checkbox,
+                            }
+                            window_widgets.append(controls)
+                            start_input.on_value_change(persist_absolute_change)
+                            end_input.on_value_change(persist_absolute_change)
+                            comment_input.on_value_change(persist_absolute_change)
+                            enabled_checkbox.on_value_change(
+                                persist_absolute_change
+                            )
+
+                            def remove_absolute_window(
+                                _event: Any,
+                                index: int = window_index,
+                                variable_name: str = variable,
+                                widgets: list[dict[str, Any]] = window_widgets,
+                            ) -> None:
+                                widgets.pop(index)
+                                persist_absolute_draft(variable_name, widgets)
+                                render_checks(var_select.value or [])
+
+                            remove_button.on_click(remove_absolute_window)
+                            if window_index == len(initial_windows) - 1:
+                                add_button = add_action_button(
+                                    "add", f"Add absolute correction for {variable}"
+                                )
+                                add_button.on_click(add_absolute_window)
+
             def applied_exclusion_help(
                 windows: list[dict[str, Any]],
             ) -> str:
@@ -2449,7 +2702,34 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     if saved_windows
                                     else "No site override"
                                 )
+                                saved_absolutes = (
+                                    overrides.get(variable) or {}
+                                ).get("absolute", []) or []
+                                draft_absolutes = absolute_drafts.get(variable)
+                                initial_absolutes = (
+                                    draft_absolutes
+                                    if draft_absolutes is not None
+                                    else [
+                                        dict(window) for window in saved_absolutes
+                                    ]
+                                )
+                                applied_absolute_windows = (
+                                    applied_absolutes or {}
+                                ).get(variable, [])
+                                absolute_source_text = (
+                                    "Site config (draft)"
+                                    if draft_absolutes is not None
+                                    else "Site config"
+                                    if saved_absolutes
+                                    else "No site config"
+                                )
                                 caption_parts = []
+                                if initial_absolutes:
+                                    count = len(initial_absolutes)
+                                    caption_parts.append(
+                                        f"{count} absolute correction window"
+                                        + ("" if count == 1 else "s")
+                                    )
                                 if has_range:
                                     caption_parts.append("Range check")
                                 if initial_windows:
@@ -2460,7 +2740,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                     )
                                 elif has_range:
                                     caption_parts.append("No date exclusions")
-                                else:
+                                elif not initial_absolutes:
                                     caption_parts.append("No checks configured")
 
                                 base_caption = " · ".join(caption_parts)
@@ -2496,6 +2776,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 )
                                 indicator_state["expansion"] = expansion
                                 with expansion:
+                                    render_absolute_rows(
+                                        variable,
+                                        initial_absolutes,
+                                        applied_absolute_windows,
+                                        absolute_source_text,
+                                        update_group_caption,
+                                    )
                                     if has_range:
                                         render_range_row(
                                             variable, update_group_caption
@@ -2512,12 +2799,17 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             nonlocal resolved_config, overrides
             try:
                 range_changes = range_draft_changes(range_drafts)
-                if not range_changes and not exclusion_drafts:
+                if (
+                    not range_changes
+                    and not exclusion_drafts
+                    and not absolute_drafts
+                ):
                     return True
                 config = provider.load_l2_config(site)
                 config = update_range_overrides(config, range_changes)
                 config = update_range_enabled(config, range_drafts)
                 config = update_exclude_dates(config, exclusion_drafts)
+                config = update_absolute_corrections(config, absolute_drafts)
                 revision = provider.save_l2_config(site, config, draft=True)
             except (OSError, TypeError, ValueError) as exc:
                 ui.notify(str(exc), type="warning")
@@ -2525,6 +2817,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
             range_drafts.clear()
             exclusion_drafts.clear()
+            absolute_drafts.clear()
             resolved_config = provider.resolved_l2_config(site)
             overrides = provider.load_l2_config(site)
             range_job_status.set_text(f"Draft saved ({revision}).")
@@ -2543,7 +2836,8 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
 
             def poll_job() -> None:
                 nonlocal l1, l2, meta, resolved_config
-                nonlocal applied_ranges, applied_exclusions, applied_summary
+                nonlocal applied_ranges, applied_exclusions, applied_absolutes
+                nonlocal applied_summary
                 try:
                     status = provider.job_status(job_id)
                 except ValueError as exc:
@@ -2575,6 +2869,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 resolved_config = provider.resolved_l2_config(site)
                 applied_ranges = provider.applied_range_checks(site)
                 applied_exclusions = provider.applied_exclude_dates(site)
+                applied_absolutes = provider.applied_absolute_corrections(site)
                 applied_summary = provider_applied_qc_summary(provider, site)
                 refresh(rebuild_checks=True)
                 range_job_status.set_text("L2 run complete; dataset refreshed.")

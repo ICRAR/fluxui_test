@@ -7,6 +7,7 @@ from fluxui.app import (
     datetime_local_input_value,
     range_draft_changes,
     selected_check_variables,
+    update_absolute_corrections,
     update_exclude_dates,
     update_range_enabled,
     update_range_overrides,
@@ -102,6 +103,42 @@ class TestAppliedCheckComparison(unittest.TestCase):
         self.assertFalse(check_settings_differ(None, [disabled], None, []))
         self.assertTrue(
             check_settings_differ(None, [{**disabled, "enabled": True}], None, [])
+        )
+
+    def test_reports_absolute_correction_changes(self) -> None:
+        """Absolute corrections are compared separately from checks."""
+        applied = [{"start": "2025-01-01", "end": "2025-01-02"}]
+        self.assertFalse(
+            check_settings_differ(
+                None,
+                [],
+                None,
+                [],
+                current_corrections=applied,
+                applied_corrections=applied,
+            )
+        )
+        self.assertTrue(
+            check_settings_differ(
+                None,
+                [],
+                None,
+                [],
+                current_corrections=[{"start": "2025-01-01", "end": None}],
+                applied_corrections=applied,
+            )
+        )
+        self.assertFalse(
+            check_settings_differ(
+                None,
+                [],
+                None,
+                [],
+                current_corrections=[
+                    {**applied[0], "comment": "draft reason", "enabled": True}
+                ],
+                applied_corrections=applied,
+            )
         )
 
 
@@ -260,6 +297,93 @@ class TestExcludeDateUpdates(unittest.TestCase):
         ):
             with self.subTest(window=window), self.assertRaises(ValueError):
                 update_exclude_dates({"Fco2": {}}, {"Fco2": [window]})
+
+
+class TestAbsoluteCorrectionUpdates(unittest.TestCase):
+    def test_add_multiple_windows_and_normalize_optional_comments(self) -> None:
+        config = {"Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}}}
+
+        updated = update_absolute_corrections(
+            config,
+            {
+                "Fco2": [
+                    {
+                        "start": "2025-01-01T00:00",
+                        "end": "2025-01-02T12:30",
+                        "comment": "  signed values  ",
+                    },
+                    {"start": "", "end": None, "comment": ""},
+                ]
+            },
+        )
+
+        self.assertEqual(
+            updated,
+            {
+                "Fco2": {
+                    "range_check": {"lower": -40.0, "upper": 40.0},
+                    "absolute": [
+                        {
+                            "start": "2025-01-01 00:00:00",
+                            "end": "2025-01-02 12:30:00",
+                            "comment": "signed values",
+                        },
+                        {
+                            "start": None,
+                            "end": None,
+                            "comment": None,
+                        },
+                    ],
+                }
+            },
+        )
+        self.assertNotIn("absolute", config["Fco2"])
+
+    def test_disabled_correction_keeps_its_settings(self) -> None:
+        updated = update_absolute_corrections(
+            {},
+            {
+                "Fco2": [
+                    {
+                        "start": "2025-01-01",
+                        "end": None,
+                        "comment": "bad period",
+                        "enabled": False,
+                    }
+                ]
+            },
+        )
+        window = updated["Fco2"]["absolute"][0]
+        self.assertEqual(window["start"], "2025-01-01 00:00:00")
+        self.assertEqual(window["comment"], "bad period")
+        self.assertIs(window["enabled"], False)
+
+        enabled = update_absolute_corrections(
+            updated, {"Fco2": [{**window, "enabled": True}]}
+        )
+        self.assertNotIn("enabled", enabled["Fco2"]["absolute"][0])
+
+    def test_remove_corrections_preserves_other_checks(self) -> None:
+        config = {
+            "Fco2": {
+                "range_check": {"lower": -40.0, "upper": 40.0},
+                "absolute": [{"start": None, "end": None}],
+            }
+        }
+
+        updated = update_absolute_corrections(config, {"Fco2": []})
+
+        self.assertEqual(
+            updated, {"Fco2": {"range_check": config["Fco2"]["range_check"]}}
+        )
+
+    def test_invalid_or_reversed_bounds_are_rejected(self) -> None:
+        for window in (
+            {"start": "not-a-date", "end": None},
+            {"start": "2025-02-01", "end": "2025-01-01"},
+        ):
+            with self.subTest(window=window), self.assertRaises(ValueError):
+                update_absolute_corrections({"Fco2": {}}, {"Fco2": [window]})
 
 
 if __name__ == "__main__":
