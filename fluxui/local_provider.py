@@ -36,7 +36,12 @@ from fluxcore.infrastructure.file_io import read_yml
 # apply_qc is not part of fluxcore's public API. The demo provider uses it
 # directly because fluxcore exposes no public in-memory L2 entry point.
 from fluxcore.orchestration.qc_pipeline import QC_FLAG_CODES, apply_qc
-from fluxcore.services.metadata.qc_config_schema import QCConfigSchema, SiteQCConfig
+from fluxcore.services.metadata.qc_config_schema import (
+    AbsoluteCorrectionSpec,
+    ExcludeDatesSpec,
+    QCConfigSchema,
+    SiteQCConfig,
+)
 from ruamel.yaml import YAML
 
 from .provider import AppliedQCSummary, annual_subset
@@ -271,6 +276,12 @@ def collect_instruments(site_config_path: Path) -> set[str]:
     return instruments
 
 
+def _dump_windows(
+    windows: list[ExcludeDatesSpec] | list[AbsoluteCorrectionSpec],
+) -> list[dict[str, Any]]:
+    return [window.model_dump(mode="json") for window in windows]
+
+
 def variable_metadata(ds: xr.Dataset) -> list[dict[str, Any]]:
     """Describe each QC'd variable, including how many records it flags."""
     records = ds.sizes["time"]
@@ -459,13 +470,24 @@ class LocalProvider:
             result[variable] = {"fields": fields}
         return result
 
-    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
-        """Return the range checks recorded when this site's L2 file was built."""
-        path = self.processed_dir / f"{site}_L2_variables.json"
+    def _applied_metadata_path(self, site: str) -> Path:
+        return self.processed_dir / f"{site}_L2_variables.json"
+
+    def _read_applied_metadata(self, site: str) -> dict[str, Any] | None:
+        path = self._applied_metadata_path(site)
         with self._lock:
             if not path.exists():
                 return None
             payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError(f"Invalid variable metadata in {path}")
+        return payload
+
+    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+        """Return the range checks recorded when this site's L2 file was built."""
+        payload = self._read_applied_metadata(site)
+        if payload is None:
+            return None
         range_checks = payload.get("range_checks")
         if range_checks is None:
             return None
@@ -514,32 +536,26 @@ class LocalProvider:
         self, site: str
     ) -> dict[str, list[dict[str, Any]]] | None:
         """Return date exclusions recorded when this site's L2 file was built."""
-        path = self.processed_dir / f"{site}_L2_variables.json"
-        with self._lock:
-            if not path.exists():
-                return None
-            payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = self._read_applied_metadata(site)
+        if payload is None:
+            return None
         return payload.get("exclude_dates")
 
     def applied_absolute_corrections(
         self, site: str
     ) -> dict[str, list[dict[str, Any]]] | None:
         """Return absolute corrections recorded when this site's L2 file was built."""
-        path = self.processed_dir / f"{site}_L2_variables.json"
-        with self._lock:
-            if not path.exists():
-                return None
-            payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = self._read_applied_metadata(site)
+        if payload is None:
+            return None
         return payload.get("absolute_corrections")
 
     def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
         """Return the QC summary snapshot, if the build recorded one."""
-        path = self.processed_dir / f"{site}_L2_variables.json"
-        if not path.exists():
+        payload = self._read_applied_metadata(site)
+        if payload is None:
             return None
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError(f"Invalid variable metadata in {path}")
+        path = self._applied_metadata_path(site)
         summary = payload.get("qc_summary")
         if summary is None:
             return None
@@ -742,13 +758,9 @@ class LocalProvider:
                     "source": source,
                 }
             if spec.exclude_dates is not None:
-                exclude_dates[variable] = [
-                    window.model_dump(mode="json") for window in spec.exclude_dates
-                ]
+                exclude_dates[variable] = _dump_windows(spec.exclude_dates)
             if spec.absolute is not None:
-                absolute_corrections[variable] = [
-                    window.model_dump(mode="json") for window in spec.absolute
-                ]
+                absolute_corrections[variable] = _dump_windows(spec.absolute)
         return {
             "site": site,
             "processing_level": ds.attrs.get("processing_level", "L2"),

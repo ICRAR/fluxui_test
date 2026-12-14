@@ -637,6 +637,23 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 provider.applied_qc_summary("TestSite")
             self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
 
+    def test_applied_window_metadata_rejects_non_mapping_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = LocalProvider(data_root=tmp)
+            path = provider.processed_dir / "TestSite_L2_variables.json"
+            path.parent.mkdir()
+            path.write_text("[]", encoding="utf-8")
+            for method in (
+                provider.applied_range_checks,
+                provider.applied_exclude_dates,
+                provider.applied_absolute_corrections,
+            ):
+                with (
+                    self.subTest(method=method.__name__),
+                    self.assertRaisesRegex(ValueError, "Invalid variable metadata"),
+                ):
+                    method("TestSite")
+
 
 class TestUIQCConfig(unittest.TestCase):
     def test_missing_config_returns_empty_structure(self) -> None:
