@@ -12,6 +12,7 @@ from fluxui.app import (
     date_window_row_state,
     datetime_local_input_value,
     range_draft_changes,
+    saved_date_windows,
     selected_check_variables,
     update_absolute_corrections,
     update_exclude_dates,
@@ -75,6 +76,37 @@ class TestAppliedWindowHelp(unittest.TestCase):
             "2. unbounded to 2025-02-01T00:00\n"
             "3. unbounded to unbounded",
         )
+
+
+class TestSavedDateWindows(unittest.TestCase):
+    def test_returns_saved_windows_for_field(self) -> None:
+        saved = [{"start": "2025-01-01", "end": "2025-01-02"}]
+        self.assertEqual(
+            saved_date_windows(
+                "Fco2",
+                "absolute",
+                {"Fco2": {"absolute": saved}},
+            ),
+            saved,
+        )
+
+    def test_returns_empty_for_missing_variable_or_field(self) -> None:
+        self.assertEqual(saved_date_windows("Fco2", "exclude_dates", {}), [])
+        self.assertEqual(
+            saved_date_windows("Fco2", "exclude_dates", {"Fco2": {}}),
+            [],
+        )
+
+    def test_returns_empty_for_empty_or_none_saved_value(self) -> None:
+        self.assertEqual(
+            saved_date_windows("Fco2", "absolute", {"Fco2": {"absolute": []}}),
+            [],
+        )
+        self.assertEqual(
+            saved_date_windows("Fco2", "absolute", {"Fco2": {"absolute": None}}),
+            [],
+        )
+        self.assertEqual(saved_date_windows("Fco2", "absolute", {"Fco2": None}), [])
 
 
 class TestCurrentDateWindows(unittest.TestCase):

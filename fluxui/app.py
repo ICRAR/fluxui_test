@@ -151,6 +151,14 @@ def applied_window_help(
     )
 
 
+def saved_date_windows(
+    variable: str,
+    field: str,
+    overrides: dict[str, Any],
+) -> list[dict[str, Any]]:
+    return (overrides.get(variable) or {}).get(field, []) or []
+
+
 def current_date_windows(
     variable: str,
     field: str,
@@ -160,10 +168,7 @@ def current_date_windows(
     draft_windows = drafts.get(variable)
     if draft_windows is not None:
         return draft_windows
-    saved_windows: list[dict[str, Any]] = (
-        (overrides.get(variable) or {}).get(field, []) or []
-    )
-    return saved_windows
+    return saved_date_windows(variable, field, overrides)
 
 
 def date_window_row_state(
@@ -174,9 +179,7 @@ def date_window_row_state(
     applied_map: dict[str, list[dict[str, Any]]] | None,
     labels: _DateWindowLabels,
 ) -> _DateWindowRowState:
-    saved_windows: list[dict[str, Any]] = (
-        (overrides.get(variable) or {}).get(field, []) or []
-    )
+    saved_windows = saved_date_windows(variable, field, overrides)
     draft_windows = drafts.get(variable)
     initial_windows = (
         draft_windows
