@@ -13,6 +13,7 @@ dist/
 
 # Local planning notes / developer brief (not for publication)
 tmp/
+/code-duplication-report.md
 
 # macOS
 .DS_Store
