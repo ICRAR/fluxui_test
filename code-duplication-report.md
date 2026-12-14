@@ -16,10 +16,10 @@ without changing behavior or weakening the provider boundary.
 | Applied-window help text (implemented) | The former absolute and exclusion helpers are replaced by [applied_window_help](./fluxui/app.py#L117), which takes the shared per-type label configuration. | `applied_window_help(applied_windows, applied_metadata, labels)` |
 | Window row state in the render loop (implemented) | The render loop now calls [date_window_row_state](./fluxui/app.py#L169) for both window types at [app.py:2622](./fluxui/app.py#L2622) and [app.py:2630](./fluxui/app.py#L2630). | `date_window_row_state(variable, field, drafts, overrides, applied_map, labels)` |
 | Current windows in comparison (implemented) | [variable_settings_differ](./fluxui/app.py#L1976) now uses [current_date_windows](./fluxui/app.py#L154) for exclusions and absolute corrections. | `current_date_windows(variable, field, drafts, overrides)` |
-| Applied metadata JSON reads | [applied_range_checks](./fluxui/local_provider.py#L448), [applied_exclude_dates](./fluxui/local_provider.py#L499), [applied_absolute_corrections](./fluxui/local_provider.py#L510), and [applied_qc_summary](./fluxui/local_provider.py#L521) all load `processed/<site>_L2_variables.json`. | `_read_applied_metadata(site) -> dict[str, Any] | None` with locking and payload validation |
-| QC summary validation | [UI validation](./fluxui/app.py#L1357) and [LocalProvider validation](./fluxui/local_provider.py#L521) use nearly identical checks. | Shared `validate_applied_qc_summary(value)` in `provider.py`; the UI returns `None`, while the provider raises with the file path |
-| NetCDF preparation | [export_netcdf](./fluxui/local_provider.py#L211) and [_publish_l2_result](./fluxui/local_provider.py#L785) both squeeze spatial dimensions, drop `crs`, and apply `_netcdf_safe` to attributes. | `_prepare_netcdf_dataset(ds) -> xr.Dataset` |
-| Enabled-window parsing/filtering | [_load_ui_qc_config](./fluxui/local_provider.py#L48) repeats the exclusion/absolute switch-pop loop. [_enabled_qc_config](./fluxui/local_provider.py#L119) repeats the filter comprehension. | `_pop_window_enabled(variable, windows, label)` and `_filter_enabled_windows(windows, switches)` |
+| Applied metadata JSON reads | [applied_range_checks](./fluxui/local_provider.py#L455), [applied_exclude_dates](./fluxui/local_provider.py#L506), [applied_absolute_corrections](./fluxui/local_provider.py#L517), and [applied_qc_summary](./fluxui/local_provider.py#L528) all load `processed/<site>_L2_variables.json`. | `_read_applied_metadata(site) -> dict[str, Any] | None` with locking and payload validation |
+| QC summary validation | [UI validation](./fluxui/app.py#L1357) and [LocalProvider validation](./fluxui/local_provider.py#L528) use nearly identical checks. | Shared `validate_applied_qc_summary(value)` in `provider.py`; the UI returns `None`, while the provider raises with the file path |
+| NetCDF preparation | [export_netcdf](./fluxui/local_provider.py#L218) and [_publish_l2_result](./fluxui/local_provider.py#L792) both squeeze spatial dimensions, drop `crs`, and apply `_netcdf_safe` to attributes. | `_prepare_netcdf_dataset(ds) -> xr.Dataset` |
+| Enabled-window parsing/filtering (implemented) | [_load_ui_qc_config](./fluxui/local_provider.py#L78) now uses [_pop_window_enabled](./fluxui/local_provider.py#L48) for both exclusions and absolute corrections, and [_enabled_qc_config](./fluxui/local_provider.py#L130) uses [_filter_enabled_windows](./fluxui/local_provider.py#L66) for both window types. | `_pop_window_enabled(variable, windows, label)` and `_filter_enabled_windows(windows, switches)` |
 
 The date-window renderer was the biggest win. The two render functions were
 about 160 lines each; replacing them with one generic function and thin wrappers
@@ -62,14 +62,14 @@ removed roughly 100 net lines in `fluxui/app.py`.
   `_enabled_window_payload(field)` and `_copy_applied_windows(mapping)`.
 - **Variable metadata iteration** is duplicated between
   [app.variable_metadata](./fluxui/app.py#L258) and
-  [LocalProvider.variable_metadata](./fluxui/local_provider.py#L261): both skip
+  [LocalProvider.variable_metadata](./fluxui/local_provider.py#L268): both skip
   `_QCFlag`/`crs` and read `long_name`, `units`, and the flag variable. Factor a
   shared iterator for measurement variables. Also consider sharing the
   “good QC codes” logic, since LocalProvider hard-codes `0`/`10` while the UI
   derives usable codes from attributes, summary, or fallback.
 - **Atomic JSON writes** are repeated in
-  [_write_variable_metadata](./fluxui/local_provider.py#L767) and
-  [_publish_l2_result](./fluxui/local_provider.py#L785). Factor
+  [_write_variable_metadata](./fluxui/local_provider.py#L774) and
+  [_publish_l2_result](./fluxui/local_provider.py#L792). Factor
   `_write_json_atomically(path, payload)`.
 - **Repeated chart state calls** appear at
   [app.py:2187](./fluxui/app.py#L2187),

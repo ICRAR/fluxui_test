@@ -27,7 +27,12 @@ from fluxcore.services.metadata.qc_config_schema import (
 
 from fluxui.app import build_qc_summary, provider_applied_qc_summary
 from fluxui.fake_provider import FakeProvider
-from fluxui.local_provider import LocalProvider, export_netcdf
+from fluxui.local_provider import (
+    LocalProvider,
+    _filter_enabled_windows,
+    _pop_window_enabled,
+    export_netcdf,
+)
 
 
 class TestFakeProvider(unittest.TestCase):
@@ -632,6 +637,50 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
 
 
+class TestEnabledWindowHelpers(unittest.TestCase):
+    def test_pop_window_enabled_treats_non_dict_windows_as_enabled(self) -> None:
+        windows: list[object] = [
+            "not a mapping",
+            {"start": "2025-01-01"},
+            {"start": "2025-01-02", "enabled": False},
+        ]
+        self.assertEqual(
+            _pop_window_enabled("Fco2", windows, "exclusion"),
+            [True, True, False],
+        )
+        self.assertEqual(windows[1], {"start": "2025-01-01"})
+        self.assertEqual(windows[2], {"start": "2025-01-02"})
+
+    def test_pop_window_enabled_rejects_invalid_switches(self) -> None:
+        for label, message in (
+            ("exclusion", "Fco2: exclusion enabled must be a boolean"),
+            (
+                "absolute correction",
+                "Fco2: absolute correction enabled must be a boolean",
+            ),
+        ):
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                _pop_window_enabled("Fco2", [{"enabled": "false"}], label)
+
+    def test_filter_enabled_windows_preserves_order(self) -> None:
+        windows = ["first", "second", "third"]
+        self.assertEqual(
+            _filter_enabled_windows(windows, [True, False, True]),
+            ["first", "third"],
+        )
+        self.assertEqual(
+            _filter_enabled_windows(windows, [False, False, False]),
+            [],
+        )
+
+    def test_filter_enabled_windows_requires_matching_switches(self) -> None:
+        with self.assertRaises(ValueError):
+            _filter_enabled_windows(["first"], [True, False])
+
+
 class TestEnabledChecks(unittest.TestCase):
     """UI enable switches must affect QC and the applied-check snapshot."""
 
@@ -876,6 +925,7 @@ class TestEnabledChecks(unittest.TestCase):
         for config in (
             {"Fco2": {"range_check_enabled": "false"}},
             {"Fco2": {"exclude_dates": [{"enabled": "false"}]}},
+            {"Fco2": {"absolute": [{"enabled": "false"}]}},
         ):
             with self.subTest(config=config), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

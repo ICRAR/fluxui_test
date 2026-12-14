@@ -45,6 +45,36 @@ DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
+def _pop_window_enabled(
+    variable: str,
+    windows: list[object],
+    label: str,
+) -> list[bool]:
+    """Remove per-window enable switches from raw YAML and return their values."""
+    switches: list[bool] = []
+    for window in windows:
+        if not isinstance(window, dict):
+            switches.append(True)
+            continue
+        enabled = window.pop("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError(f"{variable}: {label} enabled must be a boolean")
+        switches.append(enabled)
+    return switches
+
+
+def _filter_enabled_windows[WindowT](
+    windows: list[WindowT],
+    switches: list[bool],
+) -> list[WindowT]:
+    """Keep resolved windows whose corresponding enable switch is true."""
+    return [
+        window
+        for window, enabled in zip(windows, switches, strict=True)
+        if enabled
+    ]
+
+
 def _load_ui_qc_config(
     site: str, config_dir: Path
 ) -> tuple[
@@ -76,33 +106,14 @@ def _load_ui_qc_config(
             range_enabled[variable] = enabled
             windows = spec.get("exclude_dates")
             if isinstance(windows, list):
-                switches = []
-                for window in windows:
-                    if not isinstance(window, dict):
-                        switches.append(True)
-                        continue
-                    enabled = window.pop("enabled", True)
-                    if not isinstance(enabled, bool):
-                        raise ValueError(
-                            f"{variable}: exclusion enabled must be a boolean"
-                        )
-                    switches.append(enabled)
-                exclusions_enabled[variable] = switches
+                exclusions_enabled[variable] = _pop_window_enabled(
+                    variable, windows, "exclusion"
+                )
             corrections = spec.get("absolute")
             if isinstance(corrections, list):
-                switches = []
-                for window in corrections:
-                    if not isinstance(window, dict):
-                        switches.append(True)
-                        continue
-                    enabled = window.pop("enabled", True)
-                    if not isinstance(enabled, bool):
-                        raise ValueError(
-                            f"{variable}: absolute correction enabled must be "
-                            "a boolean"
-                        )
-                    switches.append(enabled)
-                absolutes_enabled[variable] = switches
+                absolutes_enabled[variable] = _pop_window_enabled(
+                    variable, corrections, "absolute correction"
+                )
     schema = QCConfigSchema.model_validate(data)
     if schema.site != site:
         raise ValueError(
@@ -134,23 +145,19 @@ def _enabled_qc_config(
         if not range_enabled.get(variable, True):
             updates["range_check"] = None
         if spec.exclude_dates is not None and variable in exclusions_enabled:
-            windows = [
-                window
-                for window, enabled in zip(
-                    spec.exclude_dates, exclusions_enabled[variable], strict=True
+            updates["exclude_dates"] = (
+                _filter_enabled_windows(
+                    spec.exclude_dates, exclusions_enabled[variable]
                 )
-                if enabled
-            ]
-            updates["exclude_dates"] = windows or None
+                or None
+            )
         if spec.absolute is not None and variable in absolutes_enabled:
-            windows = [
-                window
-                for window, enabled in zip(
-                    spec.absolute, absolutes_enabled[variable], strict=True
+            updates["absolute"] = (
+                _filter_enabled_windows(
+                    spec.absolute, absolutes_enabled[variable]
                 )
-                if enabled
-            ]
-            updates["absolute"] = windows or None
+                or None
+            )
         variables[variable] = spec.model_copy(update=updates)
     return SiteQCConfig(site_name=resolved.site_name, variables=variables)
 
