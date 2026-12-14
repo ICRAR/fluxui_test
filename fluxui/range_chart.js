@@ -1,11 +1,11 @@
 import { echarts, loadEchartsGL } from "nicegui-echart";
 import {
-  axisBounds,
   expandAxisAtPixel,
   formatAxisValue,
   pixelAtValue,
   valueAtPixel,
 } from "./range_math.js";
+import { finishRangeDrag, syncRange } from "./range_chart_logic.js";
 
 const DATA_KEYS = new Set([
   "data",
@@ -113,69 +113,7 @@ export default {
       }
     },
     syncRange() {
-      if (!this.chart || !this.rangeBounds) return;
-      if (this.dragging) return;
-      const grid = this.chart
-        .getModel()
-        .getComponent("grid")
-        .coordinateSystem.getRect();
-      const lowerY = this.chart.convertToPixel(
-        { yAxisIndex: 0 },
-        this.rangeBounds.lower,
-      );
-      const upperY = this.chart.convertToPixel(
-        { yAxisIndex: 0 },
-        this.rangeBounds.upper,
-      );
-      this.chart.setOption({
-        yAxis: axisBounds(
-          this.rangeDataBounds,
-          this.rangeBounds,
-          this.rangeVisible,
-        ),
-        graphic: [
-          {
-            elements: [
-              {
-                id: "range-lower",
-                left: grid.x,
-                top: lowerY,
-                children: [
-                  { id: "range-lower-hit", shape: { width: grid.width } },
-                  { id: "range-lower-line", shape: { x2: grid.width } },
-                ],
-              },
-              {
-                id: "range-upper",
-                left: grid.x,
-                top: upperY,
-                children: [
-                  { id: "range-upper-hit", shape: { width: grid.width } },
-                  { id: "range-upper-line", shape: { x2: grid.width } },
-                ],
-              },
-            ],
-          },
-        ],
-      });
-      const groups = {};
-      const displayList = this.chart.getZr().storage.getDisplayList();
-      for (const name of ["range-lower", "range-upper"]) {
-        const group = displayList.find(
-          (element) => element.parent?.id === name,
-        )?.parent;
-        if (!group) continue;
-        groups[name] = group;
-        this.rangeVisible ? group.show() : group.hide();
-        group.ondragstart = () => {
-          if (!this.rangeBounds) return;
-          this.dragging = true;
-          this.cancelExpansion();
-        };
-        group.ondrag = (event) => this.onRangeDrag(group, event);
-        group.ondragend = () => this.finishRangeDrag(group, name);
-      }
-      this.rangeGroups = groups;
+      syncRange(this);
     },
     onRangeDrag(group, event) {
       if (!this.chart || !this.rangeBounds) return;
@@ -257,21 +195,7 @@ export default {
       });
     },
     finishRangeDrag(group, groupName) {
-      if (!this.chart || !this.rangeBounds) return;
-      this.dragging = false;
-      this.cancelExpansion();
-      const boundName = groupName === "range-lower" ? "lower" : "upper";
-      const value =
-        Math.round(
-          this.chart.convertFromPixel({ yAxisIndex: 0 }, group.y) * 100,
-        ) / 100;
-      this.rangeBounds[boundName] = value;
-      this.$emit("rangeDrag", {
-        name: boundName,
-        value,
-        variable: this.rangeVariable,
-        chartId: this.chartId,
-      });
+      finishRangeDrag(this, group, groupName);
     },
     cancelExpansionTimer() {
       if (this.expansionTimer) clearTimeout(this.expansionTimer);

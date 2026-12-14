@@ -536,6 +536,81 @@ class TestRangeCheckGraph(unittest.TestCase):
         self.assertEqual(chart._props["range-bounds"]["upper"], 11.0)
         self.assertNotIn("dataZoom", chart._props)
 
+    def test_range_chart_logic_syncs_visibility_and_emits_drag(self) -> None:
+        module_path = (
+            Path(__file__)
+            .parents[1]
+            .joinpath("fluxui", "range_chart_logic.js")
+            .resolve()
+        )
+        script = f"""
+        const module = await import({json.dumps(module_path.as_uri())});
+        const emitted = [];
+        const groups = [
+          {{parent: {{id: 'range-lower'}}}},
+          {{parent: {{id: 'range-upper'}}}}
+        ];
+        for (const item of groups) {{
+          item.parent.show = () => item.parent.visible = true;
+          item.parent.hide = () => item.parent.visible = false;
+        }}
+        let option;
+        const chart = {{
+          getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
+            getRect: () => ({{x: 3, width: 200}})
+          }}}})}}),
+          convertToPixel: (_axis, value) => 100 - value,
+          convertFromPixel: (_axis, value) => 100 - value,
+          setOption: value => option = value,
+          getZr: () => ({{storage: {{getDisplayList: () => groups}}}})
+        }};
+        const component = {{
+          chart,
+          rangeBounds: {{lower: -5, upper: 10}},
+          rangeDataBounds: [-1, 2],
+          rangeVisible: false,
+          dragging: false,
+          rangeVariable: 'Fco2',
+          chartId: 42,
+          cancelExpansion: () => {{}},
+          onRangeDrag: () => {{}},
+          finishRangeDrag: (group, name) =>
+            module.finishRangeDrag(component, group, name),
+          $emit: (name, payload) => emitted.push({{name, payload}})
+        }};
+        module.syncRange(component);
+        module.finishRangeDrag(component, {{y: 72}}, 'range-upper');
+        console.log(JSON.stringify({{
+          option,
+          visibility: groups.map(item => item.parent.visible),
+          emitted,
+          bounds: component.rangeBounds
+        }}));
+        """
+        result = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        state = json.loads(result.stdout)
+
+        self.assertEqual(state["visibility"], [False, False])
+        self.assertEqual(state["option"]["graphic"][0]["elements"][0]["left"], 3)
+        self.assertEqual(
+            state["emitted"][0],
+            {
+                "name": "rangeDrag",
+                "payload": {
+                    "name": "upper",
+                    "value": 28.0,
+                    "variable": "Fco2",
+                    "chartId": 42,
+                },
+            },
+        )
+        self.assertEqual(state["bounds"]["upper"], 28.0)
+
     def test_hidden_ranges_clear_axis_limits_without_data(self) -> None:
         chart = RangeChart({}, {"lower": -5.0, "upper": 10.0}, None, False, "Fco2")
 
