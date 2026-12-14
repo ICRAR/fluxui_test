@@ -30,6 +30,7 @@ from fluxui.fake_provider import FakeProvider
 from fluxui.local_provider import (
     LocalProvider,
     _filter_enabled_windows,
+    _load_ui_qc_config,
     _pop_window_enabled,
     export_netcdf,
 )
@@ -635,6 +636,43 @@ class TestYamlCommentPreservation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid variable metadata"):
                 provider.applied_qc_summary("TestSite")
             self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+
+class TestUIQCConfig(unittest.TestCase):
+    def test_missing_config_returns_empty_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ui_config = _load_ui_qc_config("TestSite", Path(tmp))
+        self.assertEqual(ui_config["qc"].site_name, "TestSite")
+        self.assertEqual(ui_config["qc"].variables, {})
+        self.assertEqual(ui_config["range_enabled"], {})
+        self.assertEqual(ui_config["exclusions_enabled"], {})
+        self.assertEqual(ui_config["absolutes_enabled"], {})
+
+    def test_returns_switches_under_structured_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_dir = Path(tmp)
+            (config_dir / "TestSite.yml").write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    range_check_enabled: false\n"
+                "    exclude_dates:\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        enabled: false\n"
+                "    absolute:\n"
+                "      - start: '2025-01-03'\n"
+                "        end: '2025-01-04'\n",
+                encoding="utf-8",
+            )
+            ui_config = _load_ui_qc_config("TestSite", config_dir)
+
+        self.assertFalse(ui_config["range_enabled"]["Fco2"])
+        self.assertEqual(ui_config["exclusions_enabled"]["Fco2"], [False])
+        self.assertEqual(ui_config["absolutes_enabled"]["Fco2"], [True])
+        spec = ui_config["qc"].variables["Fco2"]
+        self.assertEqual(len(spec.exclude_dates or []), 1)
+        self.assertEqual(len(spec.absolute or []), 1)
 
 
 class TestEnabledWindowHelpers(unittest.TestCase):

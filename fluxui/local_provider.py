@@ -17,7 +17,7 @@ import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import xarray as xr
 import yaml
@@ -75,14 +75,14 @@ def _filter_enabled_windows[WindowT](
     ]
 
 
-def _load_ui_qc_config(
-    site: str, config_dir: Path
-) -> tuple[
-    SiteQCConfig,
-    dict[str, bool],
-    dict[str, list[bool]],
-    dict[str, list[bool]],
-]:
+class _UIQCConfig(TypedDict):
+    qc: SiteQCConfig
+    range_enabled: dict[str, bool]
+    exclusions_enabled: dict[str, list[bool]]
+    absolutes_enabled: dict[str, list[bool]]
+
+
+def _load_ui_qc_config(site: str, config_dir: Path) -> _UIQCConfig:
     """Validate UI switches separately from fluxcore's strict QC schema.
 
     This duplicates fluxcore.load_qc_config's loading and validation. If
@@ -90,7 +90,12 @@ def _load_ui_qc_config(
     """
     path = config_dir / f"{site}.yml"
     if not path.exists():
-        return SiteQCConfig(site_name=site, variables={}), {}, {}, {}
+        return {
+            "qc": SiteQCConfig(site_name=site, variables={}),
+            "range_enabled": {},
+            "exclusions_enabled": {},
+            "absolutes_enabled": {},
+        }
     data = read_yml(file_path=path, enforce_unique_keys=True) or {}
     range_enabled: dict[str, bool] = {}
     exclusions_enabled: dict[str, list[bool]] = {}
@@ -119,19 +124,17 @@ def _load_ui_qc_config(
         raise ValueError(
             f"QC config {path} declares site '{schema.site}', expected '{site}'"
         )
-    return (
-        SiteQCConfig(site_name=site, variables=dict(schema.variables)),
-        range_enabled,
-        exclusions_enabled,
-        absolutes_enabled,
-    )
+    return {
+        "qc": SiteQCConfig(site_name=site, variables=dict(schema.variables)),
+        "range_enabled": range_enabled,
+        "exclusions_enabled": exclusions_enabled,
+        "absolutes_enabled": absolutes_enabled,
+    }
 
 
 def _enabled_qc_config(
     resolved: SiteQCConfig,
-    range_enabled: dict[str, bool],
-    exclusions_enabled: dict[str, list[bool]],
-    absolutes_enabled: dict[str, list[bool]],
+    ui_config: _UIQCConfig,
 ) -> SiteQCConfig:
     """Remove disabled checks after resolving defaults, without altering drafts.
 
@@ -139,6 +142,9 @@ def _enabled_qc_config(
     If enable/disable support remains, consider moving it into fluxcore's
     load_qc_config and preserving this post-resolution filtering.
     """
+    range_enabled = ui_config["range_enabled"]
+    exclusions_enabled = ui_config["exclusions_enabled"]
+    absolutes_enabled = ui_config["absolutes_enabled"]
     variables = {}
     for variable, spec in resolved.variables.items():
         updates: dict[str, Any] = {}
@@ -411,7 +417,8 @@ class LocalProvider:
 
     def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
         l1 = self.ensure_l1(site)
-        qc, _, _, _ = _load_ui_qc_config(site, self._active_l2_dir(site))
+        ui_config = _load_ui_qc_config(site, self._active_l2_dir(site))
+        qc = ui_config["qc"]
         dependency_defaults = load_dependency_defaults()
         range_defaults = load_range_defaults()
         resolved = resolve_qc_config(qc, dependency_defaults, range_defaults, l1)
@@ -689,18 +696,15 @@ class LocalProvider:
         messages.append(f"L1: {l1.sizes['time']} records")
 
         qc_dir = config_dir if config_dir is not None else self._active_l2_dir(site)
-        qc, range_enabled, exclusions_enabled, absolutes_enabled = (
-            _load_ui_qc_config(site, qc_dir)
-        )
+        ui_config = _load_ui_qc_config(site, qc_dir)
+        qc = ui_config["qc"]
         resolved = resolve_qc_config(
             qc,
             load_dependency_defaults(),
             load_range_defaults(),
             l1,
         )
-        resolved = _enabled_qc_config(
-            resolved, range_enabled, exclusions_enabled, absolutes_enabled
-        )
+        resolved = _enabled_qc_config(resolved, ui_config)
         messages.append(
             f"Applying QC to {len(resolved.variables)} configured variables"
         )
