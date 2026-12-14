@@ -198,7 +198,7 @@ process configurations containing them.
 
 Absolute corrections are site-only: fluxcore defines no network-wide default
 for them. Each window converts values to their absolute value, with inclusive
-bounds and an optional reason. Corrections run before all checks, and corrected
+bounds and an optional comment. Corrections run before all checks, and corrected
 records use the usable QC code rather than a flag.
 `prepare_l2.py` still uses the operational configuration, not the UI draft.
 

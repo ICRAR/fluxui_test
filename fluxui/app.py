@@ -2431,7 +2431,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 "flex-1 config-input"
                             ).style("min-width: 11rem")
                             comment_input = ui.input(
-                                "Reason",
+                                "Comment",
                                 value=str(window.get("comment") or ""),
                             ).props("dense").classes("flex-1 config-input").style(
                                 "min-width: 9rem"
