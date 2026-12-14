@@ -1,3 +1,9 @@
+export function formatAxisValue(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return "";
+  return number === 0 ? "0" : Number(number.toFixed(2)).toString();
+}
+
 export function axisBounds(dataBounds, rangeBounds, visible) {
   const bounds = [rangeBounds?.lower, rangeBounds?.upper];
   const values = [

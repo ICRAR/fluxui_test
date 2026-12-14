@@ -149,15 +149,20 @@ class TestChartAxisLimits(unittest.TestCase):
         self.assertEqual(chart.options, options)
 
     def test_axis_formatter_preserves_fractional_ticks(self) -> None:
-        options = self.chart(False, self.l1)
-        formatter = options["yAxis"]["axisLabel"][":formatter"]
         inputs = [1.1, 1.2, 2.0, 0.30000000000000004, -0.126]
+        module_path = (
+            Path(__file__)
+            .parents[1]
+            .joinpath("fluxui", "range_math.js")
+            .resolve()
+        )
         script = (
-            f"const format = ({formatter}); "
-            f"console.log(JSON.stringify({json.dumps(inputs)}.map(format)));"
+            f"const module = await import({json.dumps(module_path.as_uri())}); "
+            f"console.log(JSON.stringify({json.dumps(inputs)}"
+            ".map(module.formatAxisValue)));"
         )
         result = subprocess.run(
-            ["node", "-e", script],
+            ["node", "--input-type=module", "-e", script],
             text=True,
             capture_output=True,
             check=True,

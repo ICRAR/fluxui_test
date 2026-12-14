@@ -2,6 +2,7 @@ import { echarts, loadEchartsGL } from "nicegui-echart";
 import {
   axisBounds,
   expandAxisAtPixel,
+  formatAxisValue,
   pixelAtValue,
   valueAtPixel,
 } from "./range_math.js";
@@ -78,6 +79,9 @@ export default {
         return;
       }
       this.convertDynamicProperties(this.options, true, DATA_KEYS);
+      this.options.yAxis ??= {};
+      this.options.yAxis.axisLabel ??= {};
+      this.options.yAxis.axisLabel.formatter = formatAxisValue;
       this.chart.setOption(this.options, {
         notMerge:
           this.chart.getOption()?.series?.length != this.options.series?.length,

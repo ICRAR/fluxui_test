@@ -262,14 +262,7 @@ def build_chart_options(
         "nameLocation": "middle",
         "nameGap": 42,
         "axisLine": {"show": True},
-        "axisLabel": {
-            ":formatter": (
-                "value => { const number = Number(value); "
-                "if (!Number.isFinite(number)) return ''; "
-                "return number === 0 ? '0' : "
-                "Number(number.toFixed(2)).toString(); }"
-            ),
-        },
+        "axisLabel": {},
     }
     if finite_min and finite_max:
         data_min = min(finite_min)
