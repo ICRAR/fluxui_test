@@ -410,7 +410,7 @@ def update_absolute_corrections(
 
 
 def datetime_local_input_value(value: date | datetime | str | None) -> str:
-    """Format an exclusion bound for a timezone-naive datetime-local input."""
+    """Format a date-window bound for a timezone-naive datetime-local input."""
     if value is None or value == "":
         return ""
     if isinstance(value, datetime):
@@ -422,7 +422,7 @@ def datetime_local_input_value(value: date | datetime | str | None) -> str:
     return parsed.replace(tzinfo=None).isoformat()
 
 
-def _normalized_exclusion_bound(value: Any) -> datetime | None:
+def _normalized_date_window_bound(value: Any) -> datetime | None:
     if value is None or value == "":
         return None
     if isinstance(value, datetime):
@@ -439,8 +439,8 @@ def _date_windows_signature(
 ) -> set[tuple[datetime | None, datetime | None]]:
     return {
         (
-            _normalized_exclusion_bound(window.get("start")),
-            _normalized_exclusion_bound(window.get("end")),
+            _normalized_date_window_bound(window.get("start")),
+            _normalized_date_window_bound(window.get("end")),
         )
         for window in windows
         if window.get("enabled", True)
@@ -2389,11 +2389,15 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 variable: str,
                 drafts: dict[str, list[dict[str, Any]]],
                 initial_windows: list[dict[str, Any]],
+                applied_windows: list[dict[str, Any]],
+                applied_metadata: dict[str, Any] | None,
                 source_text: str,
                 update_group_caption: Callable[[], None],
-                help_text: str,
                 labels: _DateWindowLabels,
             ) -> None:
+                help_text = applied_window_help(
+                    applied_windows, applied_metadata, labels
+                )
                 window_widgets: list[dict[str, Any]] = []
                 add_label = labels["add_aria"].format(variable=variable)
 
@@ -2536,48 +2540,6 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 add_button = add_action_button("add", add_label)
                                 add_button.on_click(add_window)
 
-            def render_absolute_rows(
-                variable: str,
-                initial_windows: list[dict[str, Any]],
-                applied_windows: list[dict[str, Any]],
-                source_text: str,
-                update_group_caption: Callable[[], None],
-            ) -> None:
-                render_date_window_rows(
-                    variable,
-                    absolute_drafts,
-                    initial_windows,
-                    source_text,
-                    update_group_caption,
-                    applied_window_help(
-                        applied_windows,
-                        applied_absolutes,
-                        _ABSOLUTE_WINDOW_LABELS,
-                    ),
-                    _ABSOLUTE_WINDOW_LABELS,
-                )
-
-            def render_exclusion_rows(
-                variable: str,
-                initial_windows: list[dict[str, Any]],
-                applied_windows: list[dict[str, Any]],
-                source_text: str,
-                update_group_caption: Callable[[], None],
-            ) -> None:
-                render_date_window_rows(
-                    variable,
-                    exclusion_drafts,
-                    initial_windows,
-                    source_text,
-                    update_group_caption,
-                    applied_window_help(
-                        applied_windows,
-                        applied_exclusions,
-                        _EXCLUSION_WINDOW_LABELS,
-                    ),
-                    _EXCLUSION_WINDOW_LABELS,
-                )
-
             with checks_editor:
                 if not variables:
                     ui.label("Select variables to see their L2 checks.").classes(
@@ -2699,23 +2661,29 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                                 )
                                 indicator_state["expansion"] = expansion
                                 with expansion:
-                                    render_absolute_rows(
+                                    render_date_window_rows(
                                         variable,
+                                        absolute_drafts,
                                         initial_absolutes,
                                         applied_absolute_windows,
+                                        applied_absolutes,
                                         absolute_source_text,
                                         update_group_caption,
+                                        _ABSOLUTE_WINDOW_LABELS,
                                     )
                                     if has_range:
                                         render_range_row(
                                             variable, update_group_caption
                                         )
-                                    render_exclusion_rows(
+                                    render_date_window_rows(
                                         variable,
+                                        exclusion_drafts,
                                         initial_windows,
                                         applied_windows,
+                                        applied_exclusions,
                                         source_text,
                                         update_group_caption,
+                                        _EXCLUSION_WINDOW_LABELS,
                                     )
 
         def save_check_draft() -> bool:
