@@ -100,23 +100,6 @@ def variable_options(meta: dict[str, VariableMetadata]) -> dict[str, str]:
         for name, item in sorted(meta.items())
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def chart_data_bounds(
     l2: xr.Dataset,
     l1: xr.Dataset | None,
