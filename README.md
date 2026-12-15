@@ -12,7 +12,7 @@ local-only: there is no login, git commit, review workflow or conflict warning.
 
 ```text
 gitclones/
-├── fluxcore/                     # dependency, installed editable
+├── fluxcore/                     # dependency, installed separately at pinned commit
 ├── TERN-EP_flux_data_pipeline/   # TERN adapter/task runner (hosted mode only)
 ├── site_configs/                 # imchugh/site_configs clone (versioned)
 └── fluxui_test/                  # this package: code only, no data
@@ -64,19 +64,25 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-install dependencies
+install pinned fluxcore, then fluxui_demo
 ```bash
 python -m pip install --upgrade pip
+git -C ../fluxcore checkout 79e92af776d6f737c0085c10550b614b371a86d9
 python -m pip install -e ../fluxcore
-```
-
-install fluxui_demo
-```bash
 python -m pip install -e .
 ```
 
-If the `fluxcore` checkout is not beside this directory, install it from its
-actual path instead.
+The editable fluxcore checkout is installed separately, so installing or
+reinstalling `fluxui_demo` does not replace local fluxcore edits. If no local
+checkout is available, install the pinned revision directly before installing
+the project:
+
+```bash
+python -m pip install "git+https://github.com/imchugh/fluxcore.git@79e92af776d6f737c0085c10550b614b371a86d9"
+python -m pip install -e .
+```
+
+Adjust the checkout path if `fluxcore` is not beside this directory.
 
 ## Data root
 
@@ -212,8 +218,7 @@ contract still works; the summary then shows the total only.
 
 ## Tests
 
-After installing `fluxcore` as described above, install the test dependencies
-and run the tests:
+After installing the project, install the test dependencies and run the tests:
 
 ```bash
 python -m pip install -e '.[test]'
@@ -223,7 +228,7 @@ python -m unittest discover -s tests
 The tests cover the fake and local providers, viewer chart options, range-check
 editing and date-exclusion editing without requiring real data.
 GitHub Actions runs them on pull requests and pushes to any branch, using the
-latest `fluxcore` `main` branch.
+fluxcore commit pinned in the workflows.
 
 ## Lint
 
@@ -247,8 +252,9 @@ python -m pyright
 GitHub Actions runs this check on pull requests and pushes to any branch.
 Pyright uses `pyrightconfig.json` to check `fluxui` and `tests` in standard mode
 against Python 3.12. Its results can differ from Pylance because Pylance includes
-additional type stubs. The configuration also supports an editable `fluxcore`
-checkout in `../fluxcore`, as described in the installation instructions.
+additional type stubs. The configuration also supports an optional editable
+`fluxcore` checkout in `../fluxcore`, as described in the installation
+instructions.
 
 ## Troubleshooting
 
@@ -266,7 +272,10 @@ Run `python prepare_l2.py` and confirm the files in
 Set `FLUXUI_CONFIG_ROOT` to the `site_configs` clone (the folder containing
 `operational/*.yml`).
 
-### Dependency installation cannot find `../fluxcore`
+### Pinned fluxcore install fails
 
-Place the `fluxcore` checkout beside `fluxui_test`, or install it from its
-actual path before installing `fluxui`.
+Confirm GitHub access, then install the pinned commit directly:
+
+```bash
+python -m pip install "git+https://github.com/imchugh/fluxcore.git@79e92af776d6f737c0085c10550b614b371a86d9"
+```
