@@ -5,8 +5,6 @@ from __future__ import annotations
 from nicegui import ui
 from nicegui.elements.button import Button
 
-from .theme import TERRACOTTA_CLAY
-
 
 def add_help_button(
     title: str,
@@ -19,8 +17,10 @@ def add_help_button(
         ui.label(description).classes("whitespace-pre-line")
         ui.button("Close", on_click=dialog.close)
 
-    button = ui.button(icon="info_outline").props("flat round dense").style(
-        f"color: {TERRACOTTA_CLAY} !important;"
+    button = (
+        ui.button(icon="info_outline")
+        .props("flat round dense")
+        .classes("help-icon-button")
     )
     button.props(f'aria-label="{title} help"')
     button.tooltip(tooltip_text or description)
@@ -32,9 +32,7 @@ def add_action_button(icon: str, label: str) -> Button:
     button = (
         ui.button(icon=icon)
         .props("flat round dense")
-        .style(
-            f"justify-self: start; color: {TERRACOTTA_CLAY} !important;"
-        )
+        .classes("action-icon-button")
     )
     button.props(f'aria-label="{label}"')
     button.tooltip(label)

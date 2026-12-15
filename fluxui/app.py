@@ -82,21 +82,27 @@ from .qc_summary import (
     provider_applied_qc_summary as provider_applied_qc_summary,
 )
 from .range_chart import RangeChart
-from .styles import VIEWER_STYLES
+from .styles import VIEWER_CSS
 from .theme import (
-    ESPRESSO,
-    MAUVE_BARK,
-    SILVER,
-    TERRACOTTA_CLAY,
+    ESPRESSO as ESPRESSO,
 )
 from .theme import (
     EUCALYPTUS as EUCALYPTUS,
 )
 from .theme import (
+    MAUVE_BARK as MAUVE_BARK,
+)
+from .theme import (
     RANGE_GREEN as RANGE_GREEN,
 )
 from .theme import (
+    SILVER as SILVER,
+)
+from .theme import (
     TAUPE as TAUPE,
+)
+from .theme import (
+    TERRACOTTA_CLAY as TERRACOTTA_CLAY,
 )
 from .ui_common import (
     add_action_button as add_action_button,
@@ -155,15 +161,9 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         time_step = int(l2.attrs.get("time_step", 30))
         level = l2.attrs.get("processing_level", "L2")
 
-        ui.add_head_html(
-            VIEWER_STYLES
-        )
+        ui.add_css(VIEWER_CSS)
 
-        with ui.header().classes("items-center justify-between").style(
-            f"height: 64px; display: flex; align-items: center; "
-            "padding-top: 0; padding-bottom: 0; "
-            f"background: {ESPRESSO}; color: #ffffff;"
-        ):
+        with ui.header().classes("viewer-header items-center justify-between"):
             with ui.column().classes("gap-0"):
                 ui.label(f"{site} {level} time series").classes("text-2xl font-bold")
                 ui.label(
@@ -176,18 +176,13 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 )
                 apply_ranges_button = ui.button("Save & Run").classes(
                     "fluxui-primary-button"
-                ).style(
-                    f"background: {TERRACOTTA_CLAY} !important; "
-                    "color: #ffffff !important;"
                 )
 
         # reverse=True makes the value control workspace.after (Config), so
         # zero hides Config and expands the graph rather than the other way around.
         workspace = ui.splitter(
             horizontal=True, reverse=True, value=250, limits=(250, 600)
-        ).props("unit=px").classes("w-full h-full").style(
-            "height: 100%; min-height: 0;"
-        )
+        ).props("unit=px").classes("viewer-workspace w-full h-full")
         with workspace.before:
             main_workspace = ui.splitter(
                 value=310, limits=(310, 700)
@@ -217,31 +212,24 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         "w-full flex-1 min-h-0 overflow-hidden"
                     )
                     ui.label("Time").classes(
-                        "absolute z-10 text-xs text-gray-700"
-                    ).style(
-                        "right: 17px; bottom: 60px;"
+                        "viewer-axis-label absolute z-10 text-xs text-gray-700"
                     )
                     controls_edge_tab = ui.button("Controls").props(
                         "dense flat unelevated no-caps"
-                    ).classes("absolute z-10 rounded-r border-r-2").style(
-                        "left: 0; top: 5px; height: 96px; width: 32px; "
-                        f"background: {SILVER}; color: {MAUVE_BARK}; "
-                        f"color: {MAUVE_BARK} !important; "
-                        f"border-color: {MAUVE_BARK}; "
-                        "writing-mode: vertical-rl; text-orientation: mixed;"
+                    ).classes(
+                        "viewer-edge-tab controls-edge-tab absolute rounded-r "
+                        "border-r-2"
                     )
                     config_edge_tab = ui.button("Config").props(
                         "dense flat unelevated no-caps"
-                    ).classes("absolute z-10 rounded-t border-t-2").style(
-                        "left: 5px; bottom: 0; width: 96px; height: 32px; "
-                        f"background: {SILVER}; color: {MAUVE_BARK}; "
-                        f"color: {MAUVE_BARK} !important; "
-                        f"border-color: {MAUVE_BARK};"
+                    ).classes(
+                        "viewer-edge-tab config-edge-tab absolute rounded-t "
+                        "border-t-2"
                     )
 
                     ui.icon("info_outline").classes(
-                        "absolute z-10 top-2 left-3 cursor-help"
-                    ).style(f"color: {TERRACOTTA_CLAY};").tooltip(
+                        "viewer-help-icon absolute z-10 top-2 left-3 cursor-help"
+                    ).tooltip(
                         "Line series show L2 values (QC-flagged records are masked "
                         "to NaN). Red points, when enabled, show the pre-QC L1 "
                         "values that L2 rejected. Green dashed lines show the "
@@ -375,7 +363,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     data_bounds,
                     state.range_visibility.get(variable, True),
                     variable,
-                ).classes("w-full h-full").style("min-height: 0;")
+                ).classes("range-chart w-full h-full")
                 state.chart_ref[variable] = chart
                 state.chart_has_range_graphics[variable] = range_bounds is not None
 

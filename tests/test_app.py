@@ -31,8 +31,22 @@ from fluxui.fake_provider import FakeProvider
 from fluxui.provider import AppliedQCSummary, FluxProvider
 from fluxui.qc_summary import build_qc_summary, provider_applied_qc_summary
 from fluxui.range_chart import RangeChart
-from fluxui.theme import RANGE_GREEN
+from fluxui.styles import VIEWER_CSS, VIEWER_CSS_PATH
+from fluxui.theme import RANGE_GREEN, TERRACOTTA_CLAY
 from fluxui.viewer_state import ViewerState
+
+
+class TestViewerStyles(unittest.TestCase):
+    def test_static_styles_are_loaded_from_the_packaged_stylesheet(self) -> None:
+        self.assertTrue(VIEWER_CSS_PATH.is_file())
+        self.assertIn(
+            f"--fluxui-terracotta: {TERRACOTTA_CLAY}", VIEWER_CSS
+        )
+        self.assertNotIn(TERRACOTTA_CLAY, VIEWER_CSS_PATH.read_text())
+
+        app_source = Path(app_module.__file__).read_text()
+        self.assertIn("ui.add_css(VIEWER_CSS)", app_source)
+        self.assertNotIn("<style", app_source)
 
 
 class TestSplitterToggleState(unittest.TestCase):

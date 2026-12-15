@@ -30,7 +30,6 @@ def render_range_row(
     editor: ConfigEditor,
     variable: str,
     update_group_caption: Callable[[], None],
-    grid_style: str,
 ) -> None:
     viewer_state = editor.state
     resolved_config = viewer_state.resolved_config
@@ -118,10 +117,7 @@ def render_range_row(
             f"[{applied['lower']}, {applied['upper']}] "
             f"({applied['source']})."
         )
-    with ui.card().classes("w-full px-2 py-1").style(
-        f"{grid_style} min-width: 0; width: 100%; "
-        "padding-left: 12px;"
-    ):
+    with ui.card().classes("config-grid-row w-full px-2 py-1"):
         enabled_checkbox = ui.checkbox(value=enabled).props(
             f'aria-label="Enable range check for {variable}"'
         )

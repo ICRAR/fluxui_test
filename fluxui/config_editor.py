@@ -19,7 +19,6 @@ from .config_logic import (
 from .exclusion_editor import render_exclusion_rows
 from .provider import FluxProvider
 from .range_editor import render_range_row
-from .theme import MAUVE_BARK, SILVER
 from .viewer_state import ViewerState
 
 
@@ -78,12 +77,6 @@ class ConfigEditor:
         overrides = provider.load_l2_config(site)
         self.state.overrides = overrides
         variables = selected_check_variables(selected)
-        grid_style = (
-            "min-width: max(100%, 1200px); display: grid; "
-            "grid-template-columns: 72px 175px minmax(36rem, 1fr) 160px 100px; "
-            "align-items: center; column-gap: 8px;"
-        )
-
         def variable_settings_differ(variable: str) -> bool:
             if applied_ranges is None or applied_exclusions is None:
                 return False
@@ -143,16 +136,11 @@ class ConfigEditor:
                 )
             else:
                 table_frame = ui.column().classes(
-                    "w-full flex-1 min-h-0 gap-0 overflow-visible"
-                ).style("min-width: max(100%, 1200px);")
+                    "config-table w-full flex-1 min-h-0 gap-0 overflow-visible"
+                )
                 with table_frame:
                     with ui.row().classes(
-                        "w-full items-center shrink-0"
-                    ).style(
-                        f"{grid_style} min-height: 34px; padding-left: 12px; "
-                        "background: color-mix(in srgb, #A5978B 72%, white); "
-                        f"border-bottom: 1px solid {MAUVE_BARK}; "
-                        f"color: {MAUVE_BARK};"
+                        "config-table-header w-full items-center shrink-0"
                     ):
                         ui.label("Enabled").classes("text-xs font-semibold")
                         ui.label("Type").classes("text-xs font-semibold")
@@ -161,9 +149,10 @@ class ConfigEditor:
                         ui.label("Action").classes("text-xs font-semibold")
 
                     checks_scroll = ui.column().classes(
-                        "w-full flex-1 min-h-0 gap-0 overflow-y-auto "
+                        "config-table-scroll w-full flex-1 min-h-0 gap-0 "
+                        "overflow-y-auto "
                         "overflow-x-hidden"
-                    ).style("min-width: max(100%, 1200px);")
+                    )
                     with checks_scroll:
                         for variable in variables:
                             fields = resolved_config.get(variable, {}).get(
@@ -238,17 +227,12 @@ class ConfigEditor:
                                 value=True,
                             ).classes(
                                 "w-full compact-check-group relative"
-                            ).style(
-                                "min-width: max(100%, 1200px); "
-                                f"background: color-mix(in srgb, {SILVER} "
-                                "18%, white); "
-                                "border: 0; border-radius: 0;"
                             )
                             indicator_state["expansion"] = expansion
                             with expansion:
                                 if has_range:
                                     render_range_row(
-                                        self, variable, update_group_caption, grid_style
+                                        self, variable, update_group_caption
                                     )
                                 render_exclusion_rows(
                                     self,
@@ -257,5 +241,4 @@ class ConfigEditor:
                                     applied_windows,
                                     source_text,
                                     update_group_caption,
-                                    grid_style,
                                 )

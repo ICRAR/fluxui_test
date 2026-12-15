@@ -69,7 +69,6 @@ def render_exclusion_rows(
     applied_windows: list[dict[str, Any]],
     source_text: str,
     update_group_caption: Callable[[], None],
-    grid_style: str,
 ) -> None:
     exclusion_drafts = editor.state.exclusion_drafts
     var_select = editor.variable_control
@@ -108,10 +107,7 @@ def render_exclusion_rows(
         editor.render(var_select.value or [])
 
     if not initial_windows:
-        with ui.card().classes("w-full px-2 py-1").style(
-            f"{grid_style} min-width: 0; width: 100%; "
-            "padding-left: 12px;"
-        ):
+        with ui.card().classes("config-grid-row w-full px-2 py-1"):
             ui.label("")
             with ui.row().classes("items-center no-wrap gap-1"):
                 ui.label("Date exclusions").classes(
@@ -135,10 +131,7 @@ def render_exclusion_rows(
         return
 
     for window_index, window in enumerate(initial_windows):
-        with ui.card().classes("w-full px-2 py-1").style(
-            f"{grid_style} min-width: 0; width: 100%; "
-            "padding-left: 12px;"
-        ):
+        with ui.card().classes("config-grid-row w-full px-2 py-1"):
             enabled_checkbox = ui.checkbox(
                 value=window.get("enabled", True)
             ).props(
@@ -169,21 +162,21 @@ def render_exclusion_rows(
                         window.get("start")
                     ),
                 ).props("type=datetime-local step=any dense").classes(
-                    "flex-1 config-input"
-                ).style("min-width: 11rem")
+                    "config-datetime-input flex-1 config-input"
+                )
                 end_input = ui.input(
                     "End",
                     value=datetime_local_input_value(
                         window.get("end")
                     ),
                 ).props("type=datetime-local step=any dense").classes(
-                    "flex-1 config-input"
-                ).style("min-width: 11rem")
+                    "config-datetime-input flex-1 config-input"
+                )
                 comment_input = ui.input(
                     "Reason",
                     value=str(window.get("comment") or ""),
-                ).props("dense").classes("flex-1 config-input").style(
-                    "min-width: 9rem"
+                ).props("dense").classes(
+                    "config-comment-input flex-1 config-input"
                 )
             ui.label(source_text).classes("text-sm whitespace-nowrap")
             with ui.row().classes("items-center no-wrap"):
