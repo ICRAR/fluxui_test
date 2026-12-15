@@ -43,6 +43,8 @@ from fluxcore.services.metadata.qc_config_schema import (
     SiteQCConfig,
 )
 from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.tokens import CommentToken
 
 from .provider import AppliedQCSummary, annual_subset
 
@@ -213,6 +215,180 @@ def _update_yaml_node(original: Any, value: Any) -> Any:
         del original[len(value):]
         return original
     return value
+
+
+def _comment_tokens(value: Any) -> list[CommentToken]:
+    if isinstance(value, CommentToken):
+        return [value]
+    if isinstance(value, list):
+        return [token for item in value for token in _comment_tokens(item)]
+    return []
+
+
+def _comment_lines(value: Any) -> list[str]:
+    return [
+        line.strip()
+        for token in _comment_tokens(value)
+        for line in token.value.splitlines()
+        if line.strip()
+    ]
+
+
+def _set_window_comments(item: CommentedMap, comments: list[str]) -> None:
+    comments = list(dict.fromkeys(comments))
+    if comments:
+        item.yaml_set_start_comment(
+            "\n".join(comments), indent=max(item.lc.col - 2, 0)
+        )
+
+
+def _move_trailing_comments(item: CommentedMap) -> list[str]:
+    """Move comments after the last field onto the following window entry."""
+    if not item:
+        return []
+    key = max(item, key=lambda name: item.lc.key(name)[0])
+    slots = item.ca.items.get(key)
+    # ruamel stores comments after a key in slot 2.
+    if not slots or not isinstance(slots[2], CommentToken):
+        return []
+
+    token = slots[2]
+    lines = token.value.splitlines()
+    if token.value.startswith("\n"):
+        slots[2] = None
+        return [line.strip() for line in lines if line.strip()]
+    if len(lines) > 1:
+        slots[2] = CommentToken(
+            lines[0] + "\n",
+            token.start_mark,
+            token.end_mark,
+            token.start_mark.column,
+        )
+        return [line.strip() for line in lines[1:] if line.strip()]
+    return []
+
+
+def _attach_window_comments(seq: Any, parent: Any, field: str) -> None:
+    """Move standalone list comments onto their entries before reordering."""
+    if not seq:
+        return
+
+    comments = [[] for _ in seq]
+    slots = parent.ca.items.get(field)
+    if isinstance(slots, list) and len(slots) > 3 and slots[3]:
+        comments[0].extend(_comment_lines(slots[3]))
+        slots[3] = None
+
+    if seq.ca.comment:
+        comments[0].extend(_comment_lines(seq.ca.comment))
+        seq.ca.comment = None
+
+    for index, item in enumerate(seq):
+        if item.ca.comment:
+            comments[index].extend(_comment_lines(item.ca.comment))
+            item.ca.comment = None
+
+        sequence_slots = seq.ca.items.get(index)
+        if sequence_slots and len(sequence_slots) > 1 and sequence_slots[1]:
+            comments[index].extend(_comment_lines(sequence_slots[1]))
+            sequence_slots[1] = None
+
+        if index + 1 < len(seq):
+            comments[index + 1].extend(_move_trailing_comments(item))
+
+    for item, item_comments in zip(seq, comments, strict=True):
+        _set_window_comments(item, item_comments)
+
+
+def _window_text(value: Any) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    return "" if value is None else str(value).strip()
+
+
+def _window_bounds(window: Any) -> tuple[str, str]:
+    if not isinstance(window, dict):
+        return "", ""
+    return _window_text(window.get("start")), _window_text(window.get("end"))
+
+
+def _match_window_entries(
+    existing: list[Any],
+    windows: list[dict[str, Any]],
+) -> list[int | None]:
+    """Match unchanged windows by bounds and comment before using either alone."""
+    unmatched = list(range(len(existing)))
+    matches: list[int | None] = [None] * len(windows)
+
+    for index, window in enumerate(windows):
+        bounds = _window_bounds(window)
+        comment = str(window.get("comment") or "").strip()
+        candidates = [
+            old_index
+            for old_index in unmatched
+            if _window_bounds(existing[old_index]) == bounds
+            and str(existing[old_index].get("comment") or "").strip() == comment
+        ]
+        if candidates:
+            matches[index] = candidates[0]
+            unmatched.remove(candidates[0])
+
+    for index, window in enumerate(windows):
+        if matches[index] is not None:
+            continue
+        bounds = _window_bounds(window)
+        candidates = [
+            old_index
+            for old_index in unmatched
+            if _window_bounds(existing[old_index]) == bounds
+        ]
+        if len(candidates) == 1:
+            matches[index] = candidates[0]
+            unmatched.remove(candidates[0])
+
+    for index, window in enumerate(windows):
+        if matches[index] is not None:
+            continue
+        comment = str(window.get("comment") or "").strip()
+        candidates = [
+            old_index
+            for old_index in unmatched
+            if str(existing[old_index].get("comment") or "").strip() == comment
+        ]
+        if comment and len(candidates) == 1:
+            matches[index] = candidates[0]
+            unmatched.remove(candidates[0])
+
+    return matches
+
+
+def _update_yaml_window_list(
+    original: Any,
+    value: Any,
+    parent: Any,
+    field: str,
+) -> Any:
+    """Update date-window entries while keeping comments with their entries."""
+    if not isinstance(original, list) or not isinstance(value, list):
+        return value
+
+    if not original:
+        return [CommentedMap(window) for window in value]
+
+    _attach_window_comments(original, parent, field)
+    matches = _match_window_entries(list(original), value)
+    updated: list[Any] = []
+    for window_index, window in enumerate(value):
+        entry_index = matches[window_index]
+        if entry_index is None:
+            updated.append(CommentedMap(window))
+        else:
+            item = original[entry_index]
+            _update_yaml_node(item, window)
+            updated.append(item)
+
+    original[:] = updated
+    return original
 
 
 def _netcdf_safe(value: Any) -> Any:
@@ -631,15 +807,16 @@ class LocalProvider:
                 continue
             node = variables[variable]
             for field, value in spec.items():
-                node[field] = (
-                    _update_yaml_node(node[field], value)
-                    if field in node and field in {
-                        "range_check",
-                        "exclude_dates",
-                        "absolute",
-                    }
-                    else value
-                )
+                if field not in node:
+                    node[field] = value
+                elif field in {"exclude_dates", "absolute"}:
+                    node[field] = _update_yaml_window_list(
+                        node[field], value, node, field
+                    )
+                elif field == "range_check":
+                    node[field] = _update_yaml_node(node[field], value)
+                else:
+                    node[field] = value
             for field in list(node.keys()):
                 if field not in spec:
                     del node[field]

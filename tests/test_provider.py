@@ -391,6 +391,157 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertIn("lower: -1.0", text)
             self.assertIn("upper: 25.0", text)
 
+    def test_removing_absolute_window_keeps_remaining_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      # first note\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        comment: first\n"
+                "      # second note\n"
+                "      - start: '2025-02-01'\n"
+                "        end: '2025-02-02'\n"
+                "        comment: second\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            del loaded["Fco2"]["absolute"][0]
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertNotIn("# first note", saved)
+            self.assertIn("# second note", saved)
+            self.assertNotIn("2025-01-01", saved)
+            self.assertIn("2025-02-01", saved)
+
+    def test_reordering_absolute_windows_keeps_comments_with_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      # first note\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        comment: first\n"
+                "      # second note\n"
+                "      - start: '2025-02-01'\n"
+                "        end: '2025-02-02'\n"
+                "        comment: second\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            loaded["Fco2"]["absolute"].reverse()
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertLess(saved.index("# second note"), saved.index("2025-02-01"))
+            self.assertLess(saved.index("# first note"), saved.index("2025-01-01"))
+
+    def test_removing_exclusion_window_keeps_remaining_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    exclude_dates:\n"
+                "      # first exclusion\n"
+                "      - start: '2025-01-01'\n"
+                "      # second exclusion\n"
+                "      - start: '2025-02-01'\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            del loaded["Fco2"]["exclude_dates"][0]
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertNotIn("# first exclusion", saved)
+            self.assertIn("# second exclusion", saved)
+            self.assertNotIn("2025-01-01", saved)
+            self.assertIn("2025-02-01", saved)
+
+    def test_reordering_windows_keeps_inline_comments_with_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      - start: '2025-01-01'\n"
+                "        comment: first  # inline first\n"
+                "      - # second note\n"
+                "        start: '2025-02-01'\n"
+                "        comment: second\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            loaded["Fco2"]["absolute"].reverse()
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertLess(saved.index("# second note"), saved.index("2025-02-01"))
+            self.assertLess(saved.index("2025-01-01"), saved.index("# inline first"))
+
+    def test_adding_window_does_not_steal_existing_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      # existing window\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        comment: existing\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            loaded["Fco2"]["absolute"].insert(
+                0,
+                {
+                    "start": "2025-01-01",
+                    "end": "2025-01-02",
+                    "comment": "new",
+                },
+            )
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertLess(
+                saved.index("comment: new"),
+                saved.index("# existing window"),
+            )
+            self.assertLess(
+                saved.index("# existing window"),
+                saved.index("comment: existing"),
+            )
+
     def test_saving_empty_config_preserves_site_document_shape(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
