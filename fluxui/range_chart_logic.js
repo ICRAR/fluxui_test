@@ -6,7 +6,9 @@ import {
 } from "./range_math.js";
 
 export function syncRange(component) {
-  if (!component.chart || !component.rangeBounds || component.dragging) return;
+  if (!component.chart || !component.rangeBounds || component.dragging) {
+    return;
+  }
   const grid = component.chart
     .getModel()
     .getComponent("grid")
@@ -40,11 +42,15 @@ export function syncRange(component) {
     const group = displayList.find(
       (element) => element.parent?.id === name,
     )?.parent;
-    if (!group) continue;
+    if (!group) {
+      continue;
+    }
     groups[name] = group;
     component.rangeVisible ? group.show() : group.hide();
     group.ondragstart = () => {
-      if (!component.rangeBounds) return;
+      if (!component.rangeBounds) {
+        return;
+      }
       component.dragging = true;
       component.cancelExpansion();
     };
@@ -55,7 +61,9 @@ export function syncRange(component) {
 }
 
 export function finishRangeDrag(component, group, groupName) {
-  if (!component.chart || !component.rangeBounds) return;
+  if (!component.chart || !component.rangeBounds) {
+    return;
+  }
   component.dragging = false;
   component.cancelExpansion();
   const boundName = groupName === "range-lower" ? "lower" : "upper";
@@ -73,7 +81,9 @@ export function finishRangeDrag(component, group, groupName) {
 }
 
 export function onRangeDrag(component, group, event) {
-  if (!component.chart || !component.rangeBounds) return;
+  if (!component.chart || !component.rangeBounds) {
+    return;
+  }
   const boundName = group.id === "range-lower" ? "lower" : "upper";
   component.draggedBound = boundName;
   component.pointerY = event.offsetY;
@@ -93,9 +103,13 @@ export function expandAtEdge(
 ) {
   cancelAnimationFrame(component.expansionFrame);
   component.expansionFrame = requestFrame(() => {
-    if (!component.dragging || !component.chart) return;
+    if (!component.dragging || !component.chart) {
+      return;
+    }
     const now = performance.now();
-    if (now - (component.lastExpansion || 0) < 100) return;
+    if (now - (component.lastExpansion || 0) < 100) {
+      return;
+    }
     const axis = component.chart.getOption().yAxis[0];
     let min = Number(axis.min);
     let max = Number(axis.max);
@@ -166,7 +180,9 @@ export function expandAtEdge(
 }
 
 export function cancelExpansionTimer(component) {
-  if (component.expansionTimer) clearTimeout(component.expansionTimer);
+  if (component.expansionTimer) {
+    clearTimeout(component.expansionTimer);
+  }
   component.expansionTimer = null;
 }
 

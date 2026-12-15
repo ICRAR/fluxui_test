@@ -2,7 +2,9 @@ import { echarts, loadEchartsGL } from "nicegui-echart";
 
 function formatAxisValue(value) {
   const number = Number(value);
-  if (!Number.isFinite(number)) return "";
+  if (!Number.isFinite(number)) {
+    return "";
+  }
   return number === 0 ? "0" : Number(number.toFixed(2)).toString();
 }
 
@@ -11,12 +13,16 @@ function axisBounds(dataBounds, rangeBounds, visible) {
   const values = [...(dataBounds || []), ...(visible ? bounds : [])].filter(
     Number.isFinite,
   );
-  if (!values.length) return { min: null, max: null };
+  if (!values.length) {
+    return { min: null, max: null };
+  }
 
   const min = Math.min(...values);
   const max = Math.max(...values);
   let padding = (max - min) * 0.05;
-  if (padding === 0) padding = Math.max(Math.abs(min) * 0.05, 1);
+  if (padding === 0) {
+    padding = Math.max(Math.abs(min) * 0.05, 1);
+  }
   return { min: min - padding, max: max + padding };
 }
 
@@ -57,7 +63,9 @@ function expandAxisAtPixel(
 }
 
 function syncRange(component) {
-  if (!component.chart || !component.rangeBounds || component.dragging) return;
+  if (!component.chart || !component.rangeBounds || component.dragging) {
+    return;
+  }
   const grid = component.chart
     .getModel()
     .getComponent("grid")
@@ -91,11 +99,15 @@ function syncRange(component) {
     const group = displayList.find(
       (element) => element.parent?.id === name,
     )?.parent;
-    if (!group) continue;
+    if (!group) {
+      continue;
+    }
     groups[name] = group;
     component.rangeVisible ? group.show() : group.hide();
     group.ondragstart = () => {
-      if (!component.rangeBounds) return;
+      if (!component.rangeBounds) {
+        return;
+      }
       component.dragging = true;
       component.cancelExpansion();
     };
@@ -106,7 +118,9 @@ function syncRange(component) {
 }
 
 function finishRangeDrag(component, group, groupName) {
-  if (!component.chart || !component.rangeBounds) return;
+  if (!component.chart || !component.rangeBounds) {
+    return;
+  }
   component.dragging = false;
   component.cancelExpansion();
   const boundName = groupName === "range-lower" ? "lower" : "upper";
@@ -124,7 +138,9 @@ function finishRangeDrag(component, group, groupName) {
 }
 
 function onRangeDrag(component, group, event) {
-  if (!component.chart || !component.rangeBounds) return;
+  if (!component.chart || !component.rangeBounds) {
+    return;
+  }
   const boundName = group.id === "range-lower" ? "lower" : "upper";
   component.draggedBound = boundName;
   component.pointerY = event.offsetY;
@@ -144,9 +160,13 @@ function expandAtEdge(
 ) {
   cancelAnimationFrame(component.expansionFrame);
   component.expansionFrame = requestFrame(() => {
-    if (!component.dragging || !component.chart) return;
+    if (!component.dragging || !component.chart) {
+      return;
+    }
     const now = performance.now();
-    if (now - (component.lastExpansion || 0) < 100) return;
+    if (now - (component.lastExpansion || 0) < 100) {
+      return;
+    }
     const axis = component.chart.getOption().yAxis[0];
     let min = Number(axis.min);
     let max = Number(axis.max);
@@ -217,7 +237,9 @@ function expandAtEdge(
 }
 
 function cancelExpansionTimer(component) {
-  if (component.expansionTimer) clearTimeout(component.expansionTimer);
+  if (component.expansionTimer) {
+    clearTimeout(component.expansionTimer);
+  }
   component.expansionTimer = null;
 }
 
@@ -269,7 +291,9 @@ export default {
   },
   async mounted() {
     await new Promise((resolve) => setTimeout(resolve, 0));
-    if (this.enable3d) await loadEchartsGL();
+    if (this.enable3d) {
+      await loadEchartsGL();
+    }
 
     this.chart = echarts.init(this.$el, null, { renderer: this.renderer });
     this.chart.on("click", (event) => this.$emit("componentClick", event));
@@ -307,7 +331,9 @@ export default {
   methods: {
     update_chart() {
       if (!this.chart) {
-        if (!this.unmounted) setTimeout(() => this.update_chart(), 10);
+        if (!this.unmounted) {
+          setTimeout(() => this.update_chart(), 10);
+        }
         return;
       }
       this.convertDynamicProperties(this.options, true, DATA_KEYS);
@@ -316,11 +342,14 @@ export default {
       this.options.yAxis.axisLabel.formatter = formatAxisValue;
       this.chart.setOption(this.options, {
         notMerge:
-          this.chart.getOption()?.series?.length != this.options.series?.length,
+          this.chart.getOption()?.series?.length !==
+            this.options.series?.length,
       });
     },
     convertDynamicProperties(object, recursive, skipKeys = new Set()) {
-      if (typeof object !== "object" || object === null) return;
+      if (typeof object !== "object" || object === null) {
+        return;
+      }
       if (Array.isArray(object)) {
         if (recursive) {
           object.forEach((value) =>

@@ -10,6 +10,7 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+node_modules/
 
 # Local planning notes / developer brief (not for publication)
 tmp/
