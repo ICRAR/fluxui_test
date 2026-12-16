@@ -185,7 +185,10 @@ fluxui --reload
 Python's module path, but it is not used with the reload flag. NiceGUI's
 reloader does not reliably support `python -m` startup. Use plain `fluxui` for
 normal demo/production runs, and `fluxui --reload` for development. The browser
-reconnects after Python source changes.
+reconnects after Python, CSS, or JavaScript source changes. The project's
+`node_modules/` directory is excluded from reloads if it exists at startup,
+and internal assets are not cached in reload mode so JavaScript changes reach
+the browser.
 
 The current viewer provides:
 
@@ -197,9 +200,10 @@ The current viewer provides:
 - a QC-flag summary with the selected range's record count and a breakdown by
   applied check
 - effective L2 checks with read-only fluxcore range defaults, editable
-  site-specific range overrides, editable date-exclusion windows, and draggable
-  green range-check bounds that can be toggled on and off; each range check and
-  exclusion window can be enabled or disabled independently
+  site-specific range overrides, editable absolute-correction and date-exclusion
+  windows, and draggable green range-check bounds that can be toggled on and
+  off; each range check, absolute correction, and exclusion window can be
+  enabled or disabled independently
 - draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 
@@ -210,9 +214,15 @@ Checks without an enabled setting are enabled by default. Disabling a check
 retains its bounds and comments for later use; it takes effect when the L2
 dataset is rebuilt. Other enabled checks can still flag the same records.
 The working YAML stores a disabled range as `range_check_enabled: false` on
-the variable and a disabled date window as `enabled: false` on that window.
-These are fluxui extensions, not fields accepted by fluxcore's standalone YAML
-loader; use the fluxui provider to process configurations containing them.
+the variable and a disabled date or absolute-correction window as
+`enabled: false` on that window. These are fluxui extensions, not fields
+accepted by fluxcore's standalone YAML loader; use the fluxui provider to
+process configurations containing them.
+
+Absolute corrections are site-only: fluxcore defines no network-wide default
+for them. Each window converts values to their absolute value, with inclusive
+bounds and an optional comment. Corrections run before all checks, and corrected
+records use the usable QC code rather than a flag.
 `prepare_l2.py` still uses the operational configuration, not the UI draft.
 
 The QC summary counts each record under its final recorded QC cause. If

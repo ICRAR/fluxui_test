@@ -86,6 +86,49 @@ class TestConfigService(unittest.TestCase):
             "L2 run complete; dataset refreshed.",
         )
 
+    def test_absolute_only_draft_is_saved_without_changing_applied_state(self) -> None:
+        self.state.applied_absolutes = {"Fco2": []}
+        self.state.absolute_drafts["Fco2"] = [
+            {"start": "2025-01-01", "end": "", "comment": "draft", "enabled": False}
+        ]
+
+        self.assertTrue(self.service.save_draft(self.job_status))
+
+        self.assertEqual(self.state.absolute_drafts, {})
+        self.assertEqual(self.state.applied_absolutes, {"Fco2": []})
+        self.assertEqual(
+            self.provider.load_l2_config("TestSite")["Fco2"]["absolute"],
+            [{
+                "start": "2025-01-01 00:00:00",
+                "end": None,
+                "comment": "draft",
+                "enabled": False,
+            }],
+        )
+
+    def test_apply_refreshes_absolute_corrections_from_built_dataset(self) -> None:
+        self.state.absolute_drafts["Fco2"] = [
+            {"start": "", "end": "2025-01-01", "enabled": True},
+            {"start": "2025-02-01", "end": "", "enabled": False},
+        ]
+        with mock.patch(
+            "fluxui.config_service.ui.timer",
+            side_effect=lambda _interval, callback, once: callback(),
+        ):
+            self.service.apply(self.job_status)
+
+        self.assertEqual(
+            self.state.applied_absolutes,
+            {"Fco2": [{
+                "start": None,
+                "end": "2025-01-01 00:00:00",
+                "comment": None,
+            }]},
+        )
+        self.assertEqual(
+            len(self.provider.load_l2_config("TestSite")["Fco2"]["absolute"]), 2
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

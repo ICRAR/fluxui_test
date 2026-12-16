@@ -5,9 +5,25 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import date, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 import numpy as np
+
+
+class DateWindowLabels(TypedDict):
+    title: str
+    empty_text: str
+    help_tooltip: str
+    help_description: str
+    missing_applied_help: str
+    empty_applied_help: str
+    draft_source_text: str
+    site_source_text: str
+    no_source_text: str
+    enable_aria: str
+    enable_tooltip: str
+    add_aria: str
+    remove_aria: str
 
 
 def update_range_overrides(
@@ -58,17 +74,19 @@ def update_range_enabled(
     return updated
 
 
-def update_exclude_dates(
+def _update_date_windows(
     config: dict[str, Any],
     changes: Mapping[str, Sequence[Mapping[str, Any]]],
+    field: str,
+    entry_label: str,
 ) -> dict[str, Any]:
-    """Update site exclusion windows without disturbing other variable checks."""
+    """Update date windows without disturbing other variable checks."""
     updated = deepcopy(config)
     for variable, windows in changes.items():
         if not windows:
             spec = updated.get(variable)
             if spec is not None:
-                spec.pop("exclude_dates", None)
+                spec.pop(field, None)
                 if not spec:
                     updated.pop(variable)
             continue
@@ -84,7 +102,7 @@ def update_exclude_dates(
                     )
                 except (TypeError, ValueError) as exc:
                     raise ValueError(
-                        f"{variable}: exclusion window {index} has an invalid "
+                        f"{variable}: {entry_label} {index} has an invalid "
                         f"{name} date"
                     ) from exc
 
@@ -95,12 +113,12 @@ def update_exclude_dates(
                     reversed_bounds = start > end
                 except TypeError as exc:
                     raise ValueError(
-                        f"{variable}: exclusion window {index} must use "
+                        f"{variable}: {entry_label} {index} must use "
                         "compatible time zones"
                     ) from exc
                 if reversed_bounds:
                     raise ValueError(
-                        f"{variable}: exclusion window {index} start must be "
+                        f"{variable}: {entry_label} {index} start must be "
                         "on or before its end"
                     )
 
@@ -114,8 +132,73 @@ def update_exclude_dates(
                 result["enabled"] = False
             normalized.append(result)
 
-        updated.setdefault(variable, {})["exclude_dates"] = normalized
+        updated.setdefault(variable, {})[field] = normalized
     return updated
+
+
+def update_exclude_dates(
+    config: dict[str, Any],
+    changes: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> dict[str, Any]:
+    """Update site exclusion windows without disturbing other variable checks."""
+    return _update_date_windows(config, changes, "exclude_dates", "exclusion window")
+
+
+def update_absolute_corrections(
+    config: dict[str, Any],
+    changes: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> dict[str, Any]:
+    """Update absolute-correction windows without disturbing other checks."""
+    return _update_date_windows(
+        config, changes, "absolute", "absolute correction window"
+    )
+
+
+def saved_date_windows(
+    variable: str, field: str, overrides: dict[str, Any]
+) -> list[dict[str, Any]]:
+    return (overrides.get(variable) or {}).get(field, []) or []
+
+
+def current_date_windows(
+    variable: str,
+    field: str,
+    drafts: Mapping[str, Sequence[Mapping[str, Any]]],
+    overrides: dict[str, Any],
+) -> Sequence[Mapping[str, Any]]:
+    draft = drafts.get(variable)
+    return (
+        draft if draft is not None else saved_date_windows(variable, field, overrides)
+    )
+
+
+class DateWindowRowState(TypedDict):
+    initial_windows: Sequence[Mapping[str, Any]]
+    applied_windows: list[dict[str, Any]]
+    source_text: str
+
+
+def date_window_row_state(
+    variable: str,
+    field: str,
+    drafts: Mapping[str, Sequence[Mapping[str, Any]]],
+    overrides: dict[str, Any],
+    applied_map: dict[str, list[dict[str, Any]]] | None,
+    labels: DateWindowLabels,
+) -> DateWindowRowState:
+    saved = saved_date_windows(variable, field, overrides)
+    draft = drafts.get(variable)
+    return {
+        "initial_windows": (
+            draft if draft is not None else [dict(window) for window in saved]
+        ),
+        "applied_windows": (applied_map or {}).get(variable, []),
+        "source_text": (
+            labels["draft_source_text"] if draft is not None
+            else labels["site_source_text"] if saved
+            else labels["no_source_text"]
+        ),
+    }
 
 
 def datetime_local_input_value(value: date | datetime | str | None) -> str:
@@ -161,6 +244,8 @@ def check_settings_differ(
     current_exclusions: Sequence[Mapping[str, Any]],
     applied_range: Mapping[str, Any] | None,
     applied_exclusions: Sequence[Mapping[str, Any]],
+    current_corrections: Sequence[Mapping[str, Any]] | None = None,
+    applied_corrections: Sequence[Mapping[str, Any]] | None = None,
 ) -> bool:
     """Compare effective check behavior, excluding metadata like source/comments."""
     current_bounds = (
@@ -173,9 +258,12 @@ def check_settings_differ(
         if applied_range is not None
         else None
     )
-    return current_bounds != applied_bounds or (
-        _exclusion_windows_signature(current_exclusions)
+    return (
+        current_bounds != applied_bounds
+        or _exclusion_windows_signature(current_exclusions)
         != _exclusion_windows_signature(applied_exclusions)
+        or _exclusion_windows_signature(current_corrections or [])
+        != _exclusion_windows_signature(applied_corrections or [])
     )
 
 

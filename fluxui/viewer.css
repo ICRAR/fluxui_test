@@ -145,7 +145,7 @@ button.q-btn.fluxui-primary-button:hover {
 .config-table-header,
 .config-grid-row {
   display: grid;
-  grid-template-columns: 72px 175px minmax(36rem, 1fr) 160px 100px;
+  grid-template-columns: 72px 200px minmax(36rem, 1fr) 160px 100px;
   align-items: center;
   column-gap: 8px;
 }

@@ -14,7 +14,8 @@ functions or TERN pipeline code directly.
 
 from __future__ import annotations
 
-from typing import Any
+from pathlib import Path
+from typing import Any, TypedDict
 
 import pandas as pd
 from nicegui import ui
@@ -111,6 +112,10 @@ from .ui_common import (
     add_help_button as add_help_button,
 )
 from .viewer_state import RangeDraft, ViewerState
+
+
+class _RunCacheOptions(TypedDict, total=False):
+    cache_control_directives: str
 
 
 def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> None:
@@ -291,6 +296,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             resolved_config=resolved_config,
             applied_ranges=applied_ranges,
             applied_exclusions=applied_exclusions,
+            applied_absolutes=provider.applied_absolute_corrections(site),
             applied_summary=applied_summary,
             overrides=overrides,
         )
@@ -471,4 +477,19 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         show_flagged.on_value_change(lambda _event: refresh())
         refresh(rebuild_checks=True)
 
-    ui.run(port=port, reload=reload, show=False, title="L2 time series")
+    cache_options: _RunCacheOptions = (
+        {"cache_control_directives": "no-store"} if reload else {}
+    )
+    reload_excludes = ".*, .py[cod], .sw.*, ~*"
+    node_modules = Path.cwd() / "node_modules"
+    if node_modules.is_dir():
+        reload_excludes += f", {node_modules}"
+    ui.run(
+        port=port,
+        reload=reload,
+        show=False,
+        title="L2 time series",
+        uvicorn_reload_includes="*.py, *.css, *.js",
+        uvicorn_reload_excludes=reload_excludes,
+        **cache_options,
+    )

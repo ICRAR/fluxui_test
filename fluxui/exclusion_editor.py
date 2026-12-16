@@ -1,4 +1,4 @@
-"""Date-exclusion row rendering for the Config pane."""
+"""Date-window row rendering for the Config pane."""
 
 from __future__ import annotations
 
@@ -8,33 +8,72 @@ from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
-from .config_logic import datetime_local_input_value
+from .config_logic import DateWindowLabels, datetime_local_input_value
 from .ui_common import add_action_button, add_help_button
-from .ui_types import ExclusionRowControls
-from .viewer_state import ExclusionDraft
+from .ui_types import DateWindowRowControls
+from .viewer_state import DateWindowDraft
 
 if TYPE_CHECKING:
     from .config_editor import ConfigEditor
 
 
-def applied_exclusion_help(
-    editor: ConfigEditor, windows: list[dict[str, Any]]
-) -> str:
-    applied_exclusions = editor.state.applied_exclusions
-    description = (
+_EXCLUSION_WINDOW_LABELS: DateWindowLabels = {
+    "title": "Date exclusions",
+    "empty_text": "No exclusion windows",
+    "help_tooltip": "Date exclusion behavior and applied windows",
+    "help_description": (
         "Bounds are inclusive local times without timezone offsets. "
         "A blank bound is unbounded; if both are blank, all dates "
         "are excluded."
-    )
-    if applied_exclusions is None:
-        return description + (
-            "\n\nApplied exclusion details were not recorded for "
-            "this dataset."
-        )
+    ),
+    "missing_applied_help": (
+        "Applied exclusion details were not recorded for this dataset."
+    ),
+    "empty_applied_help": "No date exclusions were applied to the loaded dataset.",
+    "draft_source_text": "Site override (draft)",
+    "site_source_text": "Site override",
+    "no_source_text": "No site override",
+    "enable_aria": "Enable exclusion window {index} for {variable}",
+    "enable_tooltip": "Enable or disable this exclusion window on the next L2 run.",
+    "add_aria": "Add exclusion window for {variable}",
+    "remove_aria": "Remove exclusion window {index} for {variable}",
+}
+
+_ABSOLUTE_WINDOW_LABELS: DateWindowLabels = {
+    "title": "Absolute correction",
+    "empty_text": "No absolute corrections",
+    "help_tooltip": "Absolute-correction behavior and applied windows",
+    "help_description": (
+        "Replaces values by their absolute value within each window. "
+        "Bounds are inclusive local times without timezone offsets. "
+        "A blank bound is unbounded; if both are blank, every record "
+        "is corrected. Corrections run before linear and wind-direction "
+        "corrections and before all checks."
+    ),
+    "missing_applied_help": (
+        "Applied correction details were not recorded for this dataset."
+    ),
+    "empty_applied_help": "No absolute correction was applied to the loaded dataset.",
+    "draft_source_text": "Site config (draft)",
+    "site_source_text": "Site config",
+    "no_source_text": "No site config",
+    "enable_aria": "Enable absolute correction window {index} for {variable}",
+    "enable_tooltip": "Enable or disable this absolute correction on the next L2 run.",
+    "add_aria": "Add absolute correction for {variable}",
+    "remove_aria": "Remove absolute correction window {index} for {variable}",
+}
+
+
+def applied_window_help(
+    windows: list[dict[str, Any]],
+    applied_metadata: dict[str, Any] | None,
+    labels: DateWindowLabels,
+) -> str:
+    description = labels["help_description"]
+    if applied_metadata is None:
+        return description + "\n\n" + labels["missing_applied_help"]
     if not windows:
-        return description + (
-            "\n\nNo date exclusions were applied to the loaded dataset."
-        )
+        return description + "\n\n" + labels["empty_applied_help"]
 
     details = []
     for index, window in enumerate(windows, start=1):
@@ -62,25 +101,28 @@ def applied_exclusion_help(
     )
 
 
-def render_exclusion_rows(
+def render_date_window_rows(
     editor: ConfigEditor,
     variable: str,
+    drafts: dict[str, list[DateWindowDraft]],
     initial_windows: Sequence[Mapping[str, Any]],
     applied_windows: list[dict[str, Any]],
+    applied_metadata: dict[str, Any] | None,
     source_text: str,
     update_group_caption: Callable[[], None],
+    labels: DateWindowLabels,
 ) -> None:
-    exclusion_drafts = editor.state.exclusion_drafts
     var_select = editor.variable_control
-    window_widgets: list[ExclusionRowControls] = []
-    date_help = applied_exclusion_help(editor, applied_windows)
+    window_widgets: list[DateWindowRowControls] = []
+    date_help = applied_window_help(applied_windows, applied_metadata, labels)
+    add_label = labels["add_aria"].format(variable=variable)
 
-    def persist_exclusion_draft(
+    def persist_window_draft(
         variable_name: str,
-        controls: list[ExclusionRowControls],
+        controls: list[DateWindowRowControls],
     ) -> None:
-        exclusion_drafts[variable_name] = [
-            ExclusionDraft(
+        drafts[variable_name] = [
+            DateWindowDraft(
                 start=item.start.value,
                 end=item.end.value,
                 comment=str(item.comment.value or ""),
@@ -90,14 +132,14 @@ def render_exclusion_rows(
         ]
         update_group_caption()
 
-    def add_exclusion_window(
+    def add_window(
         _event: Any,
         variable_name: str = variable,
-        widgets: list[ExclusionRowControls] = window_widgets,
+        widgets: list[DateWindowRowControls] = window_widgets,
     ) -> None:
-        persist_exclusion_draft(variable_name, widgets)
-        exclusion_drafts[variable_name].append(
-            ExclusionDraft(
+        persist_window_draft(variable_name, widgets)
+        drafts[variable_name].append(
+            DateWindowDraft(
                 start="",
                 end="",
                 comment="",
@@ -110,24 +152,20 @@ def render_exclusion_rows(
         with ui.card().classes("config-grid-row w-full px-2 py-1"):
             ui.label("")
             with ui.row().classes("items-center no-wrap gap-1"):
-                ui.label("Date exclusions").classes(
+                ui.label(labels["title"]).classes(
                     "text-sm whitespace-nowrap"
                 )
                 add_help_button(
-                    "Date exclusions",
+                    labels["title"],
                     date_help,
-                    tooltip_text=(
-                        "Date exclusion behavior and applied windows"
-                    ),
+                    tooltip_text=labels["help_tooltip"],
                 )
-            ui.label("No exclusion windows").classes(
+            ui.label(labels["empty_text"]).classes(
                 "text-sm text-gray-500"
             )
             ui.label(source_text).classes("text-sm whitespace-nowrap")
-            add_button = add_action_button(
-                "add", f"Add exclusion window for {variable}"
-            )
-            add_button.on_click(add_exclusion_window)
+            add_button = add_action_button("add", add_label)
+            add_button.on_click(add_window)
         return
 
     for window_index, window in enumerate(initial_windows):
@@ -135,23 +173,21 @@ def render_exclusion_rows(
             enabled_checkbox = ui.checkbox(
                 value=window.get("enabled", True)
             ).props(
-                f'aria-label="Enable exclusion window '
-                f'{window_index + 1} for {variable}"'
+                'aria-label="'
+                + labels["enable_aria"].format(
+                    index=window_index + 1, variable=variable
+                )
+                + '"'
             )
-            enabled_checkbox.tooltip(
-                "Enable or disable this exclusion window "
-                "on the next L2 run."
-            )
+            enabled_checkbox.tooltip(labels["enable_tooltip"])
             with ui.row().classes("items-center no-wrap gap-1"):
-                ui.label("Date exclusions").classes(
+                ui.label(labels["title"]).classes(
                     "text-sm whitespace-nowrap"
                 )
                 add_help_button(
-                    "Date exclusions",
+                    labels["title"],
                     date_help,
-                    tooltip_text=(
-                        "Date exclusion behavior and applied windows"
-                    ),
+                    tooltip_text=labels["help_tooltip"],
                 )
             with ui.row().classes(
                 "w-full items-center no-wrap gap-2"
@@ -173,7 +209,7 @@ def render_exclusion_rows(
                     "config-datetime-input flex-1 config-input"
                 )
                 comment_input = ui.input(
-                    "Reason",
+                    "Comment",
                     value=str(window.get("comment") or ""),
                 ).props("dense").classes(
                     "config-comment-input flex-1 config-input"
@@ -182,44 +218,43 @@ def render_exclusion_rows(
             with ui.row().classes("items-center no-wrap"):
                 remove_button = add_action_button(
                     "delete_outline",
-                    f"Remove exclusion window {window_index + 1} "
-                    f"for {variable}",
+                    labels["remove_aria"].format(
+                        index=window_index + 1, variable=variable
+                    ),
                 )
 
-                def persist_exclusion_change(
+                def persist_window_change(
                     _event: object,
                     variable_name: str = variable,
-                    widgets: list[ExclusionRowControls] = window_widgets,
+                    widgets: list[DateWindowRowControls] = window_widgets,
                 ) -> None:
-                    persist_exclusion_draft(variable_name, widgets)
+                    persist_window_draft(variable_name, widgets)
 
-                controls = ExclusionRowControls(
+                controls = DateWindowRowControls(
                     start_input,
                     end_input,
                     comment_input,
                     enabled_checkbox,
                 )
                 window_widgets.append(controls)
-                start_input.on_value_change(persist_exclusion_change)
-                end_input.on_value_change(persist_exclusion_change)
+                start_input.on_value_change(persist_window_change)
+                end_input.on_value_change(persist_window_change)
                 comment_input.on_value_change(
-                    persist_exclusion_change
+                    persist_window_change
                 )
-                enabled_checkbox.on_value_change(persist_exclusion_change)
+                enabled_checkbox.on_value_change(persist_window_change)
 
-                def remove_exclusion_window(
+                def remove_window(
                     _event: object,
                     index: int = window_index,
                     variable_name: str = variable,
-                    widgets: list[ExclusionRowControls] = window_widgets,
+                    widgets: list[DateWindowRowControls] = window_widgets,
                 ) -> None:
                     widgets.pop(index)
-                    persist_exclusion_draft(variable_name, widgets)
+                    persist_window_draft(variable_name, widgets)
                     editor.render(var_select.value or [])
 
-                remove_button.on_click(remove_exclusion_window)
+                remove_button.on_click(remove_window)
                 if window_index == len(initial_windows) - 1:
-                    add_button = add_action_button(
-                        "add", f"Add exclusion window for {variable}"
-                    )
-                    add_button.on_click(add_exclusion_window)
+                    add_button = add_action_button("add", add_label)
+                    add_button.on_click(add_window)

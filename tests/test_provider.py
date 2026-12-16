@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from fluxcore.services.metadata.qc_config_schema import (
+    AbsoluteCorrectionSpec,
     ExcludeDatesSpec,
     FlagCheckSpec,
     MADFilterSpec,
@@ -25,7 +26,13 @@ from fluxcore.services.metadata.qc_config_schema import (
 )
 
 from fluxui.fake_provider import FakeProvider
-from fluxui.local_provider import LocalProvider, export_netcdf
+from fluxui.local_provider import (
+    LocalProvider,
+    _filter_enabled_windows,
+    _load_ui_qc_config,
+    _pop_window_enabled,
+    export_netcdf,
+)
 from fluxui.qc_summary import build_qc_summary, provider_applied_qc_summary
 
 
@@ -114,6 +121,27 @@ class TestFakeProvider(unittest.TestCase):
         self.assertEqual(
             summary["dataset_id"],
             self.provider.open_dataset("TestSite", "L2").attrs["qc_summary_id"],
+        )
+
+    def test_absolute_corrections_are_resolved_and_recorded(self) -> None:
+        """Applied metadata excludes disabled corrections but keeps enabled ones."""
+        corrections = [
+            {"start": "2025-01-01", "comment": "signed values"},
+            {"start": "2025-01-02", "enabled": False},
+        ]
+        self.provider.save_l2_config(
+            "TestSite", {"Fco2": {"absolute": corrections}}
+        )
+        self.provider.submit_run("TestSite", "L2", "build")
+        self.assertEqual(
+            self.provider.applied_absolute_corrections("TestSite"),
+            {"Fco2": [{"start": "2025-01-01", "comment": "signed values"}]},
+        )
+        self.assertEqual(
+            self.provider.resolved_l2_config("TestSite")["Fco2"]["fields"][
+                "absolute"
+            ]["value"],
+            corrections,
         )
 
     def test_export_nc(self) -> None:
@@ -317,6 +345,12 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 "    range_check:\n"
                 "      lower: -2.0\n"
                 "      upper: 30.0\n"
+                "    # absolute comment\n"
+                "    absolute:\n"
+                "      # window comment\n"
+                "      - start: 2024-06-01 00:00:00\n"
+                "        end: 2024-07-01 00:00:00\n"
+                "        comment: signed values\n"
                 "    dependency_check: [Ta_2m]\n",
                 encoding="utf-8",
             )
@@ -331,6 +365,13 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 {
                     "Fco2": {
                         "range_check": {"lower": -1.0, "upper": 25.0},
+                        "absolute": [
+                            {
+                                "start": "2024-06-01 00:00:00",
+                                "end": "2024-07-01 00:00:00",
+                                "comment": "signed values",
+                            }
+                        ],
                         "dependency_check": ["Ta_2m"],
                     }
                 },
@@ -340,12 +381,166 @@ class TestYamlCommentPreservation(unittest.TestCase):
             text = config.read_text(encoding="utf-8")
             self.assertIn("# keep me", text)
             self.assertIn("# range comment", text)
+            self.assertIn("# absolute comment", text)
+            self.assertIn("# window comment", text)
+            self.assertIn("signed values", text)
             self.assertIn("site: TestSite", text)
             self.assertIn("paths: {}", text)
             self.assertIn("dependency_check:", text)
             self.assertIn("- Ta_2m", text)
             self.assertIn("lower: -1.0", text)
             self.assertIn("upper: 25.0", text)
+
+    def test_removing_absolute_window_keeps_remaining_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      # first note\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        comment: first\n"
+                "      # second note\n"
+                "      - start: '2025-02-01'\n"
+                "        end: '2025-02-02'\n"
+                "        comment: second\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            del loaded["Fco2"]["absolute"][0]
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertNotIn("# first note", saved)
+            self.assertIn("# second note", saved)
+            self.assertNotIn("2025-01-01", saved)
+            self.assertIn("2025-02-01", saved)
+
+    def test_reordering_absolute_windows_keeps_comments_with_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      # first note\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        comment: first\n"
+                "      # second note\n"
+                "      - start: '2025-02-01'\n"
+                "        end: '2025-02-02'\n"
+                "        comment: second\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            loaded["Fco2"]["absolute"].reverse()
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertLess(saved.index("# second note"), saved.index("2025-02-01"))
+            self.assertLess(saved.index("# first note"), saved.index("2025-01-01"))
+
+    def test_removing_exclusion_window_keeps_remaining_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    exclude_dates:\n"
+                "      # first exclusion\n"
+                "      - start: '2025-01-01'\n"
+                "      # second exclusion\n"
+                "      - start: '2025-02-01'\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            del loaded["Fco2"]["exclude_dates"][0]
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertNotIn("# first exclusion", saved)
+            self.assertIn("# second exclusion", saved)
+            self.assertNotIn("2025-01-01", saved)
+            self.assertIn("2025-02-01", saved)
+
+    def test_reordering_windows_keeps_inline_comments_with_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      - start: '2025-01-01'\n"
+                "        comment: first  # inline first\n"
+                "      - # second note\n"
+                "        start: '2025-02-01'\n"
+                "        comment: second\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            loaded["Fco2"]["absolute"].reverse()
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertLess(saved.index("# second note"), saved.index("2025-02-01"))
+            self.assertLess(saved.index("2025-01-01"), saved.index("# inline first"))
+
+    def test_adding_window_does_not_steal_existing_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    absolute:\n"
+                "      # existing window\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        comment: existing\n",
+                encoding="utf-8",
+            )
+            provider = LocalProvider(data_root=root)
+            loaded = provider.load_l2_config("TestSite")
+            loaded["Fco2"]["absolute"].insert(
+                0,
+                {
+                    "start": "2025-01-01",
+                    "end": "2025-01-02",
+                    "comment": "new",
+                },
+            )
+            provider.save_l2_config("TestSite", loaded, draft=False)
+
+            saved = config.read_text(encoding="utf-8")
+            self.assertLess(
+                saved.index("comment: new"),
+                saved.index("# existing window"),
+            )
+            self.assertLess(
+                saved.index("# existing window"),
+                saved.index("comment: existing"),
+            )
 
     def test_saving_empty_config_preserves_site_document_shape(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -453,6 +648,13 @@ class TestYamlCommentPreservation(unittest.TestCase):
                                 comment="sensor failure",
                             )
                         ],
+                        absolute=[
+                            AbsoluteCorrectionSpec(
+                                start=datetime(2024, 6, 1),
+                                end=datetime(2024, 7, 1),
+                                comment="signed values",
+                            )
+                        ],
                     )
                 },
             )
@@ -466,6 +668,13 @@ class TestYamlCommentPreservation(unittest.TestCase):
                                 start=datetime(2025, 1, 1),
                                 end=datetime(2025, 1, 2, 12, 30),
                                 comment="sensor failure",
+                            )
+                        ],
+                        absolute=[
+                            AbsoluteCorrectionSpec(
+                                start=datetime(2024, 6, 1),
+                                end=datetime(2024, 7, 1),
+                                comment="signed values",
                             )
                         ],
                         flag_check=FlagCheckSpec(source=["diag"], reject=[1.0]),
@@ -497,6 +706,19 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertEqual(
                 provider.applied_exclude_dates("TestSite"), expected_exclusions
             )
+            expected_absolute = {
+                "Fco2": [
+                    {
+                        "start": "2024-06-01T00:00:00",
+                        "end": "2024-07-01T00:00:00",
+                        "comment": "signed values",
+                    }
+                ]
+            }
+            self.assertEqual(
+                provider.applied_absolute_corrections("TestSite"),
+                expected_absolute,
+            )
             metadata = json.loads(
                 (root / "processed" / "TestSite_L2_variables.json").read_text(
                     encoding="utf-8"
@@ -504,6 +726,9 @@ class TestYamlCommentPreservation(unittest.TestCase):
             )
             self.assertEqual(metadata["range_checks"], expected)
             self.assertEqual(metadata["exclude_dates"], expected_exclusions)
+            self.assertEqual(
+                metadata["absolute_corrections"], expected_absolute
+            )
             summary = provider.applied_qc_summary("TestSite")
             self.assertIsNotNone(summary)
             assert summary is not None
@@ -527,6 +752,7 @@ class TestYamlCommentPreservation(unittest.TestCase):
             provider = LocalProvider(data_root=tmp)
             self.assertIsNone(provider.applied_range_checks("TestSite"))
             self.assertIsNone(provider.applied_exclude_dates("TestSite"))
+            self.assertIsNone(provider.applied_absolute_corrections("TestSite"))
             self.assertIsNone(provider.applied_qc_summary("TestSite"))
 
     def test_summary_metadata_is_optional_but_invalid_data_is_rejected(self) -> None:
@@ -561,6 +787,104 @@ class TestYamlCommentPreservation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid variable metadata"):
                 provider.applied_qc_summary("TestSite")
             self.assertIsNone(provider_applied_qc_summary(provider, "TestSite"))
+
+    def test_applied_window_metadata_rejects_non_mapping_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = LocalProvider(data_root=tmp)
+            path = provider.processed_dir / "TestSite_L2_variables.json"
+            path.parent.mkdir()
+            path.write_text("[]", encoding="utf-8")
+            for method in (
+                provider.applied_range_checks,
+                provider.applied_exclude_dates,
+                provider.applied_absolute_corrections,
+            ):
+                with (
+                    self.subTest(method=method.__name__),
+                    self.assertRaisesRegex(ValueError, "Invalid variable metadata"),
+                ):
+                    method("TestSite")
+
+
+class TestUIQCConfig(unittest.TestCase):
+    def test_missing_config_returns_empty_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ui_config = _load_ui_qc_config("TestSite", Path(tmp))
+        self.assertEqual(ui_config["qc"].site_name, "TestSite")
+        self.assertEqual(ui_config["qc"].variables, {})
+        self.assertEqual(ui_config["range_enabled"], {})
+        self.assertEqual(ui_config["exclusions_enabled"], {})
+        self.assertEqual(ui_config["absolutes_enabled"], {})
+
+    def test_returns_switches_under_structured_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            config_dir = Path(tmp)
+            (config_dir / "TestSite.yml").write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  Fco2:\n"
+                "    range_check_enabled: false\n"
+                "    exclude_dates:\n"
+                "      - start: '2025-01-01'\n"
+                "        end: '2025-01-02'\n"
+                "        enabled: false\n"
+                "    absolute:\n"
+                "      - start: '2025-01-03'\n"
+                "        end: '2025-01-04'\n",
+                encoding="utf-8",
+            )
+            ui_config = _load_ui_qc_config("TestSite", config_dir)
+
+        self.assertFalse(ui_config["range_enabled"]["Fco2"])
+        self.assertEqual(ui_config["exclusions_enabled"]["Fco2"], [False])
+        self.assertEqual(ui_config["absolutes_enabled"]["Fco2"], [True])
+        spec = ui_config["qc"].variables["Fco2"]
+        self.assertEqual(len(spec.exclude_dates or []), 1)
+        self.assertEqual(len(spec.absolute or []), 1)
+
+
+class TestEnabledWindowHelpers(unittest.TestCase):
+    def test_pop_window_enabled_treats_non_dict_windows_as_enabled(self) -> None:
+        windows: list[object] = [
+            "not a mapping",
+            {"start": "2025-01-01"},
+            {"start": "2025-01-02", "enabled": False},
+        ]
+        self.assertEqual(
+            _pop_window_enabled("Fco2", windows, "exclusion"),
+            [True, True, False],
+        )
+        self.assertEqual(windows[1], {"start": "2025-01-01"})
+        self.assertEqual(windows[2], {"start": "2025-01-02"})
+
+    def test_pop_window_enabled_rejects_invalid_switches(self) -> None:
+        for label, message in (
+            ("exclusion", "Fco2: exclusion enabled must be a boolean"),
+            (
+                "absolute correction",
+                "Fco2: absolute correction enabled must be a boolean",
+            ),
+        ):
+            with (
+                self.subTest(label=label),
+                self.assertRaisesRegex(ValueError, message),
+            ):
+                _pop_window_enabled("Fco2", [{"enabled": "false"}], label)
+
+    def test_filter_enabled_windows_preserves_order(self) -> None:
+        windows = ["first", "second", "third"]
+        self.assertEqual(
+            _filter_enabled_windows(windows, [True, False, True]),
+            ["first", "third"],
+        )
+        self.assertEqual(
+            _filter_enabled_windows(windows, [False, False, False]),
+            [],
+        )
+
+    def test_filter_enabled_windows_requires_matching_switches(self) -> None:
+        with self.assertRaises(ValueError):
+            _filter_enabled_windows(["first"], [True, False])
 
 
 class TestEnabledChecks(unittest.TestCase):
@@ -644,6 +968,56 @@ class TestEnabledChecks(unittest.TestCase):
                     applied_summary["checks"]["Fco2"],
                     ["range_check", "exclude_dates"],
                 )
+
+    def test_build_applies_enabled_absolute_corrections_only(self) -> None:
+        """Disabled absolute windows stay in the draft but do not correct data."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            provider = LocalProvider(
+                data_root=root,
+                config_root=root / "configs",
+                metadata_root=root / "meta",
+            )
+            times = pd.date_range("2025-01-01", periods=4, freq="30min")
+            l1 = xr.Dataset(
+                {"Fco2": ("time", [-1.0, -2.0, -3.0, -4.0])},
+                coords={"time": times},
+                attrs={"time_step": 30},
+            )
+            config = {
+                "Fco2": {
+                    "range_check_enabled": False,
+                    "absolute": [
+                        {
+                            "start": "2025-01-01 00:00",
+                            "end": "2025-01-01 00:30",
+                            "comment": "signed values",
+                            "enabled": True,
+                        },
+                        {
+                            "start": "2025-01-01 01:00",
+                            "end": "2025-01-01 01:30",
+                            "comment": "disabled window",
+                            "enabled": False,
+                        },
+                    ],
+                }
+            }
+            provider.save_l2_config("TestSite", config)
+            with mock.patch.object(provider, "ensure_l1", return_value=l1):
+                resolved = provider.resolved_l2_config("TestSite")
+                self.assertEqual(
+                    len(resolved["Fco2"]["fields"]["absolute"]["value"]), 2
+                )
+                l2 = provider._build_l2("TestSite")
+                self.assertEqual(l2["Fco2"].values.tolist(), [1.0, 2.0, -3.0, -4.0])
+                self.assertEqual(l2["Fco2_QCFlag"].values.tolist(), [10, 10, 0, 0])
+                applied = provider.applied_absolute_corrections("TestSite")
+                self.assertIsNotNone(applied)
+                assert applied is not None
+                self.assertEqual(len(applied["Fco2"]), 1)
+                self.assertEqual(applied["Fco2"][0]["comment"], "signed values")
+                self.assertEqual(provider.load_l2_config("TestSite"), config)
 
     def test_overlapping_checks_count_only_final_recorded_cause(self) -> None:
         """Exclusions overwrite the range cause, so range_check counts zero."""
@@ -757,6 +1131,7 @@ class TestEnabledChecks(unittest.TestCase):
         for config in (
             {"Fco2": {"range_check_enabled": "false"}},
             {"Fco2": {"exclude_dates": [{"enabled": "false"}]}},
+            {"Fco2": {"absolute": [{"enabled": "false"}]}},
         ):
             with self.subTest(config=config), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)

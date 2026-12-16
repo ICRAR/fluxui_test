@@ -17,7 +17,7 @@ import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import xarray as xr
 import yaml
@@ -36,8 +36,15 @@ from fluxcore.infrastructure.file_io import read_yml
 # apply_qc is not part of fluxcore's public API. The demo provider uses it
 # directly because fluxcore exposes no public in-memory L2 entry point.
 from fluxcore.orchestration.qc_pipeline import QC_FLAG_CODES, apply_qc
-from fluxcore.services.metadata.qc_config_schema import QCConfigSchema, SiteQCConfig
+from fluxcore.services.metadata.qc_config_schema import (
+    AbsoluteCorrectionSpec,
+    ExcludeDatesSpec,
+    QCConfigSchema,
+    SiteQCConfig,
+)
 from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.tokens import CommentToken
 
 from .provider import AppliedQCSummary, annual_subset
 from .types import AppliedRange
@@ -46,9 +53,44 @@ DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
-def _load_ui_qc_config(
-    site: str, config_dir: Path
-) -> tuple[SiteQCConfig, dict[str, bool], dict[str, list[bool]]]:
+def _pop_window_enabled(
+    variable: str,
+    windows: list[object],
+    label: str,
+) -> list[bool]:
+    """Remove per-window enable switches from raw YAML and return their values."""
+    switches: list[bool] = []
+    for window in windows:
+        if not isinstance(window, dict):
+            switches.append(True)
+            continue
+        enabled = window.pop("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ValueError(f"{variable}: {label} enabled must be a boolean")
+        switches.append(enabled)
+    return switches
+
+
+def _filter_enabled_windows[WindowT](
+    windows: list[WindowT],
+    switches: list[bool],
+) -> list[WindowT]:
+    """Keep resolved windows whose corresponding enable switch is true."""
+    return [
+        window
+        for window, enabled in zip(windows, switches, strict=True)
+        if enabled
+    ]
+
+
+class _UIQCConfig(TypedDict):
+    qc: SiteQCConfig
+    range_enabled: dict[str, bool]
+    exclusions_enabled: dict[str, list[bool]]
+    absolutes_enabled: dict[str, list[bool]]
+
+
+def _load_ui_qc_config(site: str, config_dir: Path) -> _UIQCConfig:
     """Validate UI switches separately from fluxcore's strict QC schema.
 
     This duplicates fluxcore.load_qc_config's loading and validation. If
@@ -56,10 +98,16 @@ def _load_ui_qc_config(
     """
     path = config_dir / f"{site}.yml"
     if not path.exists():
-        return SiteQCConfig(site_name=site, variables={}), {}, {}
+        return {
+            "qc": SiteQCConfig(site_name=site, variables={}),
+            "range_enabled": {},
+            "exclusions_enabled": {},
+            "absolutes_enabled": {},
+        }
     data = read_yml(file_path=path, enforce_unique_keys=True) or {}
     range_enabled: dict[str, bool] = {}
     exclusions_enabled: dict[str, list[bool]] = {}
+    absolutes_enabled: dict[str, list[bool]] = {}
     variables = data.get("variables")
     if isinstance(variables, dict):
         for variable, spec in variables.items():
@@ -71,34 +119,30 @@ def _load_ui_qc_config(
             range_enabled[variable] = enabled
             windows = spec.get("exclude_dates")
             if isinstance(windows, list):
-                switches = []
-                for window in windows:
-                    if not isinstance(window, dict):
-                        switches.append(True)
-                        continue
-                    enabled = window.pop("enabled", True)
-                    if not isinstance(enabled, bool):
-                        raise ValueError(
-                            f"{variable}: exclusion enabled must be a boolean"
-                        )
-                    switches.append(enabled)
-                exclusions_enabled[variable] = switches
+                exclusions_enabled[variable] = _pop_window_enabled(
+                    variable, windows, "exclusion"
+                )
+            corrections = spec.get("absolute")
+            if isinstance(corrections, list):
+                absolutes_enabled[variable] = _pop_window_enabled(
+                    variable, corrections, "absolute correction"
+                )
     schema = QCConfigSchema.model_validate(data)
     if schema.site != site:
         raise ValueError(
             f"QC config {path} declares site '{schema.site}', expected '{site}'"
         )
-    return (
-        SiteQCConfig(site_name=site, variables=dict(schema.variables)),
-        range_enabled,
-        exclusions_enabled,
-    )
+    return {
+        "qc": SiteQCConfig(site_name=site, variables=dict(schema.variables)),
+        "range_enabled": range_enabled,
+        "exclusions_enabled": exclusions_enabled,
+        "absolutes_enabled": absolutes_enabled,
+    }
 
 
 def _enabled_qc_config(
     resolved: SiteQCConfig,
-    range_enabled: dict[str, bool],
-    exclusions_enabled: dict[str, list[bool]],
+    ui_config: _UIQCConfig,
 ) -> SiteQCConfig:
     """Remove disabled checks after resolving defaults, without altering drafts.
 
@@ -106,20 +150,28 @@ def _enabled_qc_config(
     If enable/disable support remains, consider moving it into fluxcore's
     load_qc_config and preserving this post-resolution filtering.
     """
+    range_enabled = ui_config["range_enabled"]
+    exclusions_enabled = ui_config["exclusions_enabled"]
+    absolutes_enabled = ui_config["absolutes_enabled"]
     variables = {}
     for variable, spec in resolved.variables.items():
         updates: dict[str, Any] = {}
         if not range_enabled.get(variable, True):
             updates["range_check"] = None
         if spec.exclude_dates is not None and variable in exclusions_enabled:
-            windows = [
-                window
-                for window, enabled in zip(
-                    spec.exclude_dates, exclusions_enabled[variable], strict=True
+            updates["exclude_dates"] = (
+                _filter_enabled_windows(
+                    spec.exclude_dates, exclusions_enabled[variable]
                 )
-                if enabled
-            ]
-            updates["exclude_dates"] = windows or None
+                or None
+            )
+        if spec.absolute is not None and variable in absolutes_enabled:
+            updates["absolute"] = (
+                _filter_enabled_windows(
+                    spec.absolute, absolutes_enabled[variable]
+                )
+                or None
+            )
         variables[variable] = spec.model_copy(update=updates)
     return SiteQCConfig(site_name=resolved.site_name, variables=variables)
 
@@ -164,6 +216,180 @@ def _update_yaml_node(original: Any, value: Any) -> Any:
         del original[len(value):]
         return original
     return value
+
+
+def _comment_tokens(value: Any) -> list[CommentToken]:
+    if isinstance(value, CommentToken):
+        return [value]
+    if isinstance(value, list):
+        return [token for item in value for token in _comment_tokens(item)]
+    return []
+
+
+def _comment_lines(value: Any) -> list[str]:
+    return [
+        line.strip()
+        for token in _comment_tokens(value)
+        for line in token.value.splitlines()
+        if line.strip()
+    ]
+
+
+def _set_window_comments(item: CommentedMap, comments: list[str]) -> None:
+    comments = list(dict.fromkeys(comments))
+    if comments:
+        item.yaml_set_start_comment(
+            "\n".join(comments), indent=max(item.lc.col - 2, 0)
+        )
+
+
+def _move_trailing_comments(item: CommentedMap) -> list[str]:
+    """Move comments after the last field onto the following window entry."""
+    if not item:
+        return []
+    key = max(item, key=lambda name: item.lc.key(name)[0])
+    slots = item.ca.items.get(key)
+    # ruamel stores comments after a key in slot 2.
+    if not slots or not isinstance(slots[2], CommentToken):
+        return []
+
+    token = slots[2]
+    lines = token.value.splitlines()
+    if token.value.startswith("\n"):
+        slots[2] = None
+        return [line.strip() for line in lines if line.strip()]
+    if len(lines) > 1:
+        slots[2] = CommentToken(
+            lines[0] + "\n",
+            token.start_mark,
+            token.end_mark,
+            token.start_mark.column,
+        )
+        return [line.strip() for line in lines[1:] if line.strip()]
+    return []
+
+
+def _attach_window_comments(seq: Any, parent: Any, field: str) -> None:
+    """Move standalone list comments onto their entries before reordering."""
+    if not seq:
+        return
+
+    comments = [[] for _ in seq]
+    slots = parent.ca.items.get(field)
+    if isinstance(slots, list) and len(slots) > 3 and slots[3]:
+        comments[0].extend(_comment_lines(slots[3]))
+        slots[3] = None
+
+    if seq.ca.comment:
+        comments[0].extend(_comment_lines(seq.ca.comment))
+        seq.ca.comment = None
+
+    for index, item in enumerate(seq):
+        if item.ca.comment:
+            comments[index].extend(_comment_lines(item.ca.comment))
+            item.ca.comment = None
+
+        sequence_slots = seq.ca.items.get(index)
+        if sequence_slots and len(sequence_slots) > 1 and sequence_slots[1]:
+            comments[index].extend(_comment_lines(sequence_slots[1]))
+            sequence_slots[1] = None
+
+        if index + 1 < len(seq):
+            comments[index + 1].extend(_move_trailing_comments(item))
+
+    for item, item_comments in zip(seq, comments, strict=True):
+        _set_window_comments(item, item_comments)
+
+
+def _window_text(value: Any) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    return "" if value is None else str(value).strip()
+
+
+def _window_bounds(window: Any) -> tuple[str, str]:
+    if not isinstance(window, dict):
+        return "", ""
+    return _window_text(window.get("start")), _window_text(window.get("end"))
+
+
+def _match_window_entries(
+    existing: list[Any],
+    windows: list[dict[str, Any]],
+) -> list[int | None]:
+    """Match unchanged windows by bounds and comment before using either alone."""
+    unmatched = list(range(len(existing)))
+    matches: list[int | None] = [None] * len(windows)
+
+    for index, window in enumerate(windows):
+        bounds = _window_bounds(window)
+        comment = str(window.get("comment") or "").strip()
+        candidates = [
+            old_index
+            for old_index in unmatched
+            if _window_bounds(existing[old_index]) == bounds
+            and str(existing[old_index].get("comment") or "").strip() == comment
+        ]
+        if candidates:
+            matches[index] = candidates[0]
+            unmatched.remove(candidates[0])
+
+    for index, window in enumerate(windows):
+        if matches[index] is not None:
+            continue
+        bounds = _window_bounds(window)
+        candidates = [
+            old_index
+            for old_index in unmatched
+            if _window_bounds(existing[old_index]) == bounds
+        ]
+        if len(candidates) == 1:
+            matches[index] = candidates[0]
+            unmatched.remove(candidates[0])
+
+    for index, window in enumerate(windows):
+        if matches[index] is not None:
+            continue
+        comment = str(window.get("comment") or "").strip()
+        candidates = [
+            old_index
+            for old_index in unmatched
+            if str(existing[old_index].get("comment") or "").strip() == comment
+        ]
+        if comment and len(candidates) == 1:
+            matches[index] = candidates[0]
+            unmatched.remove(candidates[0])
+
+    return matches
+
+
+def _update_yaml_window_list(
+    original: Any,
+    value: Any,
+    parent: Any,
+    field: str,
+) -> Any:
+    """Update date-window entries while keeping comments with their entries."""
+    if not isinstance(original, list) or not isinstance(value, list):
+        return value
+
+    if not original:
+        return [CommentedMap(window) for window in value]
+
+    _attach_window_comments(original, parent, field)
+    matches = _match_window_entries(list(original), value)
+    updated: list[Any] = []
+    for window_index, window in enumerate(value):
+        entry_index = matches[window_index]
+        if entry_index is None:
+            updated.append(CommentedMap(window))
+        else:
+            item = original[entry_index]
+            _update_yaml_node(item, window)
+            updated.append(item)
+
+    original[:] = updated
+    return original
 
 
 def _netcdf_safe(value: Any) -> Any:
@@ -225,6 +451,12 @@ def collect_instruments(site_config_path: Path) -> set[str]:
             else:
                 instruments.add(instrument)
     return instruments
+
+
+def _dump_windows(
+    windows: list[ExcludeDatesSpec] | list[AbsoluteCorrectionSpec],
+) -> list[dict[str, Any]]:
+    return [window.model_dump(mode="json") for window in windows]
 
 
 def variable_metadata(ds: xr.Dataset) -> list[dict[str, Any]]:
@@ -373,7 +605,8 @@ class LocalProvider:
 
     def resolved_l2_config(self, site: str) -> dict[str, dict[str, Any]]:
         l1 = self.ensure_l1(site)
-        qc, _, _ = _load_ui_qc_config(site, self._active_l2_dir(site))
+        ui_config = _load_ui_qc_config(site, self._active_l2_dir(site))
+        qc = ui_config["qc"]
         dependency_defaults = load_dependency_defaults()
         range_defaults = load_range_defaults()
         resolved = resolve_qc_config(qc, dependency_defaults, range_defaults, l1)
@@ -414,13 +647,24 @@ class LocalProvider:
             result[variable] = {"fields": fields}
         return result
 
-    def applied_range_checks(self, site: str) -> dict[str, AppliedRange] | None:
-        """Return the range checks recorded when this site's L2 file was built."""
-        path = self.processed_dir / f"{site}_L2_variables.json"
+    def _applied_metadata_path(self, site: str) -> Path:
+        return self.processed_dir / f"{site}_L2_variables.json"
+
+    def _read_applied_metadata(self, site: str) -> dict[str, Any] | None:
+        path = self._applied_metadata_path(site)
         with self._lock:
             if not path.exists():
                 return None
             payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError(f"Invalid variable metadata in {path}")
+        return payload
+
+    def applied_range_checks(self, site: str) -> dict[str, AppliedRange] | None:
+        """Return the range checks recorded when this site's L2 file was built."""
+        payload = self._read_applied_metadata(site)
+        if payload is None:
+            return None
         range_checks = payload.get("range_checks")
         if range_checks is None:
             return None
@@ -473,21 +717,26 @@ class LocalProvider:
         self, site: str
     ) -> dict[str, list[dict[str, Any]]] | None:
         """Return date exclusions recorded when this site's L2 file was built."""
-        path = self.processed_dir / f"{site}_L2_variables.json"
-        with self._lock:
-            if not path.exists():
-                return None
-            payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = self._read_applied_metadata(site)
+        if payload is None:
+            return None
         return payload.get("exclude_dates")
+
+    def applied_absolute_corrections(
+        self, site: str
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """Return absolute corrections recorded when this site's L2 file was built."""
+        payload = self._read_applied_metadata(site)
+        if payload is None:
+            return None
+        return payload.get("absolute_corrections")
 
     def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
         """Return the QC summary snapshot, if the build recorded one."""
-        path = self.processed_dir / f"{site}_L2_variables.json"
-        if not path.exists():
+        payload = self._read_applied_metadata(site)
+        if payload is None:
             return None
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError(f"Invalid variable metadata in {path}")
+        path = self._applied_metadata_path(site)
         summary = payload.get("qc_summary")
         if summary is None:
             return None
@@ -563,11 +812,16 @@ class LocalProvider:
                 continue
             node = variables[variable]
             for field, value in spec.items():
-                node[field] = (
-                    _update_yaml_node(node[field], value)
-                    if field in node and field in {"range_check", "exclude_dates"}
-                    else value
-                )
+                if field not in node:
+                    node[field] = value
+                elif field in {"exclude_dates", "absolute"}:
+                    node[field] = _update_yaml_window_list(
+                        node[field], value, node, field
+                    )
+                elif field == "range_check":
+                    node[field] = _update_yaml_node(node[field], value)
+                else:
+                    node[field] = value
             for field in list(node.keys()):
                 if field not in spec:
                     del node[field]
@@ -640,14 +894,15 @@ class LocalProvider:
         messages.append(f"L1: {l1.sizes['time']} records")
 
         qc_dir = config_dir if config_dir is not None else self._active_l2_dir(site)
-        qc, range_enabled, exclusions_enabled = _load_ui_qc_config(site, qc_dir)
+        ui_config = _load_ui_qc_config(site, qc_dir)
+        qc = ui_config["qc"]
         resolved = resolve_qc_config(
             qc,
             load_dependency_defaults(),
             load_range_defaults(),
             l1,
         )
-        resolved = _enabled_qc_config(resolved, range_enabled, exclusions_enabled)
+        resolved = _enabled_qc_config(resolved, ui_config)
         messages.append(
             f"Applying QC to {len(resolved.variables)} configured variables"
         )
@@ -670,6 +925,7 @@ class LocalProvider:
     ) -> dict[str, Any]:
         range_checks = {}
         exclude_dates = {}
+        absolute_corrections = {}
         for variable, spec in resolved.variables.items():
             if spec.range_check is not None:
                 site_spec = qc.variables.get(variable)
@@ -684,9 +940,9 @@ class LocalProvider:
                     "source": source,
                 }
             if spec.exclude_dates is not None:
-                exclude_dates[variable] = [
-                    window.model_dump(mode="json") for window in spec.exclude_dates
-                ]
+                exclude_dates[variable] = _dump_windows(spec.exclude_dates)
+            if spec.absolute is not None:
+                absolute_corrections[variable] = _dump_windows(spec.absolute)
         return {
             "site": site,
             "processing_level": ds.attrs.get("processing_level", "L2"),
@@ -697,6 +953,7 @@ class LocalProvider:
             "variables": variable_metadata(ds),
             "range_checks": range_checks,
             "exclude_dates": exclude_dates,
+            "absolute_corrections": absolute_corrections,
             "qc_summary": {
                 "dataset_id": ds.attrs["qc_summary_id"],
                 "flag_codes": dict(QC_FLAG_CODES),

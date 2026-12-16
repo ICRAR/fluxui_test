@@ -47,9 +47,12 @@
   are written under the data root's `processed/` directory. Do not commit raw
   data, generated NetCDF files, working drafts, or local site configurations.
 - Keep saved draft checks distinct from checks recorded for the currently built
-  dataset. Date-exclusion window bounds are inclusive, and either bound may be
-  omitted. Resetting a range override removes only the site-specific range
-  check; preserve unrelated checks and YAML comments when saving.
+  dataset. Date-exclusion and absolute-correction window bounds are inclusive,
+  and either bound may be omitted. Absolute corrections have no fluxcore
+  default, run before linear/wind-direction corrections and all checks, and
+  mark corrected records with a usable QC code. Resetting a range override
+  removes only the site-specific range check; preserve unrelated checks and
+  YAML comments when saving.
 
 ## Data and chart invariants
 

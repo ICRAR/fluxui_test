@@ -9,6 +9,7 @@ from nicegui import ui
 from .chart import variable_metadata
 from .config_logic import (
     range_draft_changes,
+    update_absolute_corrections,
     update_exclude_dates,
     update_range_enabled,
     update_range_overrides,
@@ -38,12 +39,17 @@ class ConfigService:
         """Persist the current draft edits and refresh editor-derived state."""
         try:
             range_changes = range_draft_changes(self.state.range_drafts)
-            if not range_changes and not self.state.exclusion_drafts:
+            if (
+                not range_changes
+                and not self.state.exclusion_drafts
+                and not self.state.absolute_drafts
+            ):
                 return True
             config = self.provider.load_l2_config(self.site)
             config = update_range_overrides(config, range_changes)
             config = update_range_enabled(config, self.state.range_drafts)
             config = update_exclude_dates(config, self.state.exclusion_drafts)
+            config = update_absolute_corrections(config, self.state.absolute_drafts)
             revision = self.provider.save_l2_config(
                 self.site, config, draft=True
             )
@@ -53,6 +59,7 @@ class ConfigService:
 
         self.state.range_drafts.clear()
         self.state.exclusion_drafts.clear()
+        self.state.absolute_drafts.clear()
         self.state.resolved_config = self.provider.resolved_l2_config(self.site)
         self.state.overrides = self.provider.load_l2_config(self.site)
         job_status.set_text(f"Draft saved ({revision}).")
@@ -110,6 +117,9 @@ class ConfigService:
             )
             self.state.applied_exclusions = self.provider.applied_exclude_dates(
                 self.site
+            )
+            self.state.applied_absolutes = (
+                self.provider.applied_absolute_corrections(self.site)
             )
             self.state.applied_summary = provider_applied_qc_summary(
                 self.provider, self.site

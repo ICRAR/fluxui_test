@@ -61,6 +61,12 @@ class FluxProvider(Protocol):
         """Return date exclusions recorded for the built L2 dataset, if available."""
         ...
 
+    def applied_absolute_corrections(
+        self, site: str
+    ) -> dict[str, list[dict[str, Any]]] | None:
+        """Return absolute corrections recorded for the built L2 dataset."""
+        ...
+
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         """Save L2 QC config; return a revision id."""
         ...

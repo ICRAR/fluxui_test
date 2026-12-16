@@ -14,9 +14,15 @@ from nicegui.elements.select import Select
 
 from .config_logic import (
     check_settings_differ,
+    current_date_windows,
+    date_window_row_state,
     selected_check_variables,
 )
-from .exclusion_editor import render_exclusion_rows
+from .exclusion_editor import (
+    _ABSOLUTE_WINDOW_LABELS,
+    _EXCLUSION_WINDOW_LABELS,
+    render_date_window_rows,
+)
 from .provider import FluxProvider
 from .range_editor import render_range_row
 from .viewer_state import ViewerState
@@ -61,11 +67,17 @@ class ConfigEditor:
         resolved_config = self.state.resolved_config
         applied_ranges = self.state.applied_ranges
         applied_exclusions = self.state.applied_exclusions
+        applied_absolutes = self.state.applied_absolutes
         range_drafts = self.state.range_drafts
         exclusion_drafts = self.state.exclusion_drafts
+        absolute_drafts = self.state.absolute_drafts
         overrides = self.state.overrides
         checks_editor.clear()
-        if applied_ranges is None or applied_exclusions is None:
+        if (
+            applied_ranges is None
+            or applied_exclusions is None
+            or applied_absolutes is None
+        ):
             applied_status.set_text(
                 "Some applied check details were not recorded for this "
                 "dataset. Run L2 to record them."
@@ -77,8 +89,13 @@ class ConfigEditor:
         overrides = provider.load_l2_config(site)
         self.state.overrides = overrides
         variables = selected_check_variables(selected)
+
         def variable_settings_differ(variable: str) -> bool:
-            if applied_ranges is None or applied_exclusions is None:
+            if (
+                applied_ranges is None
+                or applied_exclusions is None
+                or applied_absolutes is None
+            ):
                 return False
 
             fields = resolved_config.get(variable, {}).get("fields", {})
@@ -112,22 +129,18 @@ class ConfigEditor:
             if not range_enabled:
                 current_range = None
 
-            draft_windows = exclusion_drafts.get(variable)
-            if draft_windows is not None:
-                current_windows = draft_windows
-            else:
-                current_windows = (
-                    (overrides.get(variable) or {}).get("exclude_dates") or []
-                )
             return check_settings_differ(
                 current_range,
-                current_windows,
+                current_date_windows(
+                    variable, "exclude_dates", exclusion_drafts, overrides
+                ),
                 applied_ranges.get(variable),
                 applied_exclusions.get(variable, []),
+                current_corrections=current_date_windows(
+                    variable, "absolute", absolute_drafts, overrides
+                ),
+                applied_corrections=applied_absolutes.get(variable, []),
             )
-
-
-
 
         with checks_editor:
             if not variables:
@@ -169,26 +182,25 @@ class ConfigEditor:
                                 and site_range is None
                                 and applied_range is None
                             )
-                            saved_windows = (overrides.get(variable) or {}).get(
-                                "exclude_dates", []
-                            ) or []
-                            draft_windows = exclusion_drafts.get(variable)
-                            initial_windows = (
-                                draft_windows
-                                if draft_windows is not None
-                                else [dict(window) for window in saved_windows]
+                            exclusion_state = date_window_row_state(
+                                variable, "exclude_dates", exclusion_drafts,
+                                overrides, applied_exclusions,
+                                _EXCLUSION_WINDOW_LABELS,
                             )
-                            applied_windows = (applied_exclusions or {}).get(
-                                variable, []
+                            absolute_state = date_window_row_state(
+                                variable, "absolute", absolute_drafts,
+                                overrides, applied_absolutes,
+                                _ABSOLUTE_WINDOW_LABELS,
                             )
-                            source_text = (
-                                "Site override (draft)"
-                                if draft_windows is not None
-                                else "Site override"
-                                if saved_windows
-                                else "No site override"
-                            )
+                            initial_windows = exclusion_state["initial_windows"]
+                            initial_absolutes = absolute_state["initial_windows"]
                             caption_parts = []
+                            if initial_absolutes:
+                                count = len(initial_absolutes)
+                                caption_parts.append(
+                                    f"{count} absolute correction window"
+                                    + ("" if count == 1 else "s")
+                                )
                             if has_range:
                                 caption_parts.append("Range check")
                             if initial_windows:
@@ -199,7 +211,7 @@ class ConfigEditor:
                                 )
                             elif has_range:
                                 caption_parts.append("No date exclusions")
-                            else:
+                            elif not initial_absolutes:
                                 caption_parts.append("No checks configured")
 
                             base_caption = " · ".join(caption_parts)
@@ -230,15 +242,29 @@ class ConfigEditor:
                             )
                             indicator_state["expansion"] = expansion
                             with expansion:
+                                render_date_window_rows(
+                                    self,
+                                    variable,
+                                    absolute_drafts,
+                                    initial_absolutes,
+                                    absolute_state["applied_windows"],
+                                    applied_absolutes,
+                                    absolute_state["source_text"],
+                                    update_group_caption,
+                                    _ABSOLUTE_WINDOW_LABELS,
+                                )
                                 if has_range:
                                     render_range_row(
                                         self, variable, update_group_caption
                                     )
-                                render_exclusion_rows(
+                                render_date_window_rows(
                                     self,
                                     variable,
+                                    exclusion_drafts,
                                     initial_windows,
-                                    applied_windows,
-                                    source_text,
+                                    exclusion_state["applied_windows"],
+                                    applied_exclusions,
+                                    exclusion_state["source_text"],
                                     update_group_caption,
+                                    _EXCLUSION_WINDOW_LABELS,
                                 )

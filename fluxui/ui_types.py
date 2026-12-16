@@ -22,8 +22,8 @@ class RangeRowState(dict[str, object]):
     """Runtime state for one range row's controls."""
 
 
-class ExclusionRowControls:
-    """Concrete controls captured for one exclusion window."""
+class DateWindowRowControls:
+    """Concrete controls captured for one date window."""
 
     def __init__(
         self,
