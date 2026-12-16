@@ -263,7 +263,14 @@ python -m pip install -e '.[dev]'
 ruff check .
 ```
 
-GitHub Actions runs the same lint checks on pull requests and pushes to any branch.
+Install the JavaScript lint dependencies and run ESLint:
+
+```bash
+npm ci
+npm run lint
+```
+
+GitHub Actions runs both lint checks on pull requests and pushes to any branch.
 
 ## Type checking
 

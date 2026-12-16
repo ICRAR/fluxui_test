@@ -1,6 +1,8 @@
 export function formatAxisValue(value) {
   const number = Number(value);
-  if (!Number.isFinite(number)) return "";
+  if (!Number.isFinite(number)) {
+    return "";
+  }
   return number === 0 ? "0" : Number(number.toFixed(2)).toString();
 }
 
@@ -10,12 +12,16 @@ export function axisBounds(dataBounds, rangeBounds, visible) {
     ...(dataBounds || []),
     ...(visible ? bounds : []),
   ].filter(Number.isFinite);
-  if (!values.length) return { min: null, max: null };
+  if (!values.length) {
+    return { min: null, max: null };
+  }
 
   const min = Math.min(...values);
   const max = Math.max(...values);
   let padding = (max - min) * 0.05;
-  if (padding === 0) padding = Math.max(Math.abs(min) * 0.05, 1);
+  if (padding === 0) {
+    padding = Math.max(Math.abs(min) * 0.05, 1);
+  }
   return { min: min - padding, max: max + padding };
 }
 
