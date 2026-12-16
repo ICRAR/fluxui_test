@@ -81,6 +81,7 @@ def _validate_applied_qc_summary(value: object) -> AppliedQCSummary | None:
     dataset_id = value.get("dataset_id")
     checks = value.get("checks")
     flag_codes = value.get("flag_codes")
+    dependency_checks = value.get("dependency_checks")
     if (
         not isinstance(dataset_id, str)
         or not dataset_id
@@ -105,6 +106,23 @@ def _validate_applied_qc_summary(value: object) -> AppliedQCSummary | None:
             )
             or len(names) != len(set(names))
             for variable, names in checks.items()
+        )
+        or (
+            "dependency_checks" in value
+            and (
+                not isinstance(dependency_checks, dict)
+                or any(
+                    not isinstance(variable, str)
+                    or not isinstance(dependencies, list)
+                    or not dependencies
+                    or any(
+                        not isinstance(dependency, str) or not dependency
+                        for dependency in dependencies
+                    )
+                    or len(dependencies) != len(set(dependencies))
+                    for variable, dependencies in dependency_checks.items()
+                )
+            )
         )
     ):
         return None

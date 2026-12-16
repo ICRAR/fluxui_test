@@ -643,6 +643,19 @@ class LocalProvider:
                         field_info["default_value"] = (
                             default_spec.range_check.model_dump(mode="json")
                         )
+                elif field == "dependency_check":
+                    default_spec = default_resolved.variables.get(variable)
+                    field_info["default_value"] = (
+                        default_spec.dependency_check if default_spec else None
+                    )
+                    site_default = dependency_defaults.get(variable)
+                    field_info["default_source"] = (
+                        "default"
+                        if site_default and site_default.dependency_check
+                        else "derived"
+                        if default_spec and default_spec.dependency_check
+                        else None
+                    )
                 fields[field] = field_info
             result[variable] = {"fields": fields}
         return result
@@ -745,6 +758,7 @@ class LocalProvider:
         dataset_id = summary.get("dataset_id")
         checks = summary.get("checks")
         flag_codes = summary.get("flag_codes")
+        dependency_checks = summary.get("dependency_checks")
         if (
             not isinstance(dataset_id, str)
             or not dataset_id
@@ -770,9 +784,33 @@ class LocalProvider:
                 or len(names) != len(set(names))
                 for variable, names in checks.items()
             )
+            or (
+                "dependency_checks" in summary
+                and (
+                    not isinstance(dependency_checks, dict)
+                    or any(
+                        not isinstance(variable, str)
+                        or not isinstance(dependencies, list)
+                        or not dependencies
+                        or any(
+                            not isinstance(dependency, str) or not dependency
+                            for dependency in dependencies
+                        )
+                        or len(dependencies) != len(set(dependencies))
+                        for variable, dependencies in dependency_checks.items()
+                    )
+                )
+            )
         ):
             raise ValueError(f"Invalid QC summary metadata in {path}")
-        return {"dataset_id": dataset_id, "checks": checks, "flag_codes": flag_codes}
+        result: AppliedQCSummary = {
+            "dataset_id": dataset_id,
+            "checks": checks,
+            "flag_codes": flag_codes,
+        }
+        if dependency_checks is not None:
+            result["dependency_checks"] = dependency_checks
+        return result
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         target = (
@@ -819,6 +857,8 @@ class LocalProvider:
                         node[field], value, node, field
                     )
                 elif field == "range_check":
+                    node[field] = _update_yaml_node(node[field], value)
+                elif field == "dependency_check":
                     node[field] = _update_yaml_node(node[field], value)
                 else:
                     node[field] = value
@@ -926,6 +966,7 @@ class LocalProvider:
         range_checks = {}
         exclude_dates = {}
         absolute_corrections = {}
+        dependency_checks = {}
         for variable, spec in resolved.variables.items():
             if spec.range_check is not None:
                 site_spec = qc.variables.get(variable)
@@ -943,6 +984,8 @@ class LocalProvider:
                 exclude_dates[variable] = _dump_windows(spec.exclude_dates)
             if spec.absolute is not None:
                 absolute_corrections[variable] = _dump_windows(spec.absolute)
+            if spec.dependency_check is not None:
+                dependency_checks[variable] = list(spec.dependency_check)
         return {
             "site": site,
             "processing_level": ds.attrs.get("processing_level", "L2"),
@@ -957,6 +1000,7 @@ class LocalProvider:
             "qc_summary": {
                 "dataset_id": ds.attrs["qc_summary_id"],
                 "flag_codes": dict(QC_FLAG_CODES),
+                "dependency_checks": dependency_checks,
                 "checks": {
                     variable: [
                         check

@@ -8,10 +8,14 @@ from fluxui.config_logic import (
     current_date_windows,
     date_window_row_state,
     datetime_local_input_value,
+    dependency_draft_changes,
+    dependency_settings_differ,
+    effective_dependency_checks,
     range_draft_changes,
     saved_date_windows,
     selected_check_variables,
     update_absolute_corrections,
+    update_dependency_checks,
     update_exclude_dates,
     update_range_enabled,
     update_range_overrides,
@@ -388,6 +392,90 @@ class TestRangeOverrideUpdates(unittest.TestCase):
         ):
             with self.subTest(bounds=bounds), self.assertRaises(ValueError):
                 update_range_overrides({"Fco2": {}}, {"Fco2": bounds})
+
+
+class TestDependencyCheckUpdates(unittest.TestCase):
+    def test_site_override_and_default_reset_preserve_other_fields(self) -> None:
+        config = {
+            "Fco2": {
+                "range_check": {"lower": -40.0, "upper": 40.0},
+                "dependency_check": ["Ta_2m"],
+            }
+        }
+
+        updated = update_dependency_checks(
+            config, {"Fco2": ["Ta_2m", "RH_2m"], "Fe": ["Fco2"]}
+        )
+        self.assertEqual(
+            updated["Fco2"],
+            {
+                "range_check": {"lower": -40.0, "upper": 40.0},
+                "dependency_check": ["Ta_2m", "RH_2m"],
+            },
+        )
+        self.assertEqual(config["Fco2"]["dependency_check"], ["Ta_2m"])
+        self.assertEqual(
+            update_dependency_checks(updated, {"Fco2": None}),
+            {
+                "Fco2": {"range_check": {"lower": -40.0, "upper": 40.0}},
+                "Fe": {"dependency_check": ["Fco2"]},
+            },
+        )
+
+    def test_empty_duplicate_and_self_dependencies_are_rejected(self) -> None:
+        for dependencies in ([], ["Ta_2m", "Ta_2m"], ["Fco2"]):
+            with self.subTest(dependencies=dependencies), self.assertRaises(
+                ValueError
+            ):
+                update_dependency_checks({"Fco2": {}}, {"Fco2": dependencies})
+
+    def test_draft_changes_and_effective_inherited_values(self) -> None:
+        resolved = {
+            "Fco2": {
+                "fields": {
+                    "dependency_check": {
+                        "value": ["Ta_2m"],
+                        "default_value": ["Ta_2m", "RH_2m"],
+                    }
+                }
+            }
+        }
+        self.assertEqual(
+            dependency_draft_changes(
+                {
+                    "Fco2": {
+                        "use_default": False,
+                        "dependencies": ["Ta_2m", "RH_2m"],
+                    }
+                }
+            ),
+            {"Fco2": ["Ta_2m", "RH_2m"]},
+        )
+        self.assertEqual(
+            dependency_draft_changes(
+                {"Fco2": {"use_default": True, "dependencies": []}}
+            ),
+            {"Fco2": None},
+        )
+        self.assertEqual(
+            effective_dependency_checks(
+                "Fco2", resolved, {"Fco2": {"dependency_check": ["Ta_2m"]}}, {}
+            ),
+            ["Ta_2m"],
+        )
+        self.assertEqual(
+            effective_dependency_checks(
+                "Fco2",
+                resolved,
+                {"Fco2": {"dependency_check": ["Ta_2m"]}},
+                {"Fco2": {"use_default": True, "dependencies": []}},
+            ),
+            ["Ta_2m", "RH_2m"],
+        )
+        self.assertFalse(
+            dependency_settings_differ(["Ta_2m", "RH_2m"], ["RH_2m", "Ta_2m"])
+        )
+        self.assertTrue(dependency_settings_differ(["Ta_2m"], ["RH_2m"]))
 
 
 class TestExcludeDateUpdates(unittest.TestCase):

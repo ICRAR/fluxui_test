@@ -1050,6 +1050,16 @@ class TestOptionalSummaryCapability(unittest.TestCase):
                 "checks": {"Fco2": ["missing"]},
                 "flag_codes": {"missing": 1, "corrected": 10},
             },
+            {
+                "dataset_id": "build-1",
+                "checks": {"Fco2": ["dependency_check"]},
+                "flag_codes": {
+                    "missing": 1,
+                    "corrected": 10,
+                    "dependency_check": 23,
+                },
+                "dependency_checks": {"Fco2": []},
+            },
         ):
             with self.subTest(summary=summary):
                 provider = cast(FluxProvider, SummaryProvider(summary))
@@ -1064,6 +1074,8 @@ class TestOptionalSummaryCapability(unittest.TestCase):
         self.assertIsNotNone(summary)
         assert summary is not None
         self.assertIn("Fco2", summary["checks"])
+        self.assertIn("dependency_checks", summary)
+        self.assertEqual(summary.get("dependency_checks"), {})
 
 
 class TestCheckSummary(unittest.TestCase):

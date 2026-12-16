@@ -60,6 +60,40 @@ class TestConfigService(unittest.TestCase):
         self.assertEqual(self.refreshes, [True])
         self.assertTrue(self.job_status.text.startswith("Draft saved"))
 
+    def test_save_dependency_check_draft(self) -> None:
+        self.state.dependency_drafts["Fco2"] = {
+            "use_default": False,
+            "dependencies": ["Ta_2m", "RH_2m"],
+        }
+
+        self.assertTrue(self.service.save_draft(self.job_status))
+
+        self.assertEqual(self.state.dependency_drafts, {})
+        self.assertEqual(
+            self.provider.load_l2_config("TestSite")["Fco2"]["dependency_check"],
+            ["Ta_2m", "RH_2m"],
+        )
+        self.assertEqual(self.refreshes, [True])
+
+    def test_reset_dependency_draft_removes_only_site_override(self) -> None:
+        self.provider.config = {
+            "Fco2": {
+                "range_check": {"lower": -5.0, "upper": 5.0},
+                "dependency_check": ["Ta_2m"],
+            }
+        }
+        self.state.dependency_drafts["Fco2"] = {
+            "use_default": True,
+            "dependencies": [],
+        }
+
+        self.assertTrue(self.service.save_draft(self.job_status))
+
+        self.assertEqual(
+            self.provider.load_l2_config("TestSite"),
+            {"Fco2": {"range_check": {"lower": -5.0, "upper": 5.0}}},
+        )
+
     def test_apply_updates_shared_dataset_state_after_job(self) -> None:
         self.state.range_drafts["Fco2"] = {
             "use_default": False,
@@ -84,6 +118,26 @@ class TestConfigService(unittest.TestCase):
         self.assertEqual(
             self.job_status.text,
             "L2 run complete; dataset refreshed.",
+        )
+
+    def test_apply_refreshes_dependency_checks_from_built_dataset(self) -> None:
+        self.state.dependency_drafts["Fco2"] = {
+            "use_default": False,
+            "dependencies": ["Ta_2m"],
+        }
+
+        with mock.patch(
+            "fluxui.config_service.ui.timer",
+            side_effect=lambda _interval, callback, once: callback(),
+        ):
+            self.service.apply(self.job_status)
+
+        self.assertIsNotNone(self.state.applied_summary)
+        assert self.state.applied_summary is not None
+        self.assertIn("dependency_checks", self.state.applied_summary)
+        self.assertEqual(
+            self.state.applied_summary.get("dependency_checks"),
+            {"Fco2": ["Ta_2m"]},
         )
 
     def test_absolute_only_draft_is_saved_without_changing_applied_state(self) -> None:

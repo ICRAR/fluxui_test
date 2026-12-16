@@ -8,8 +8,10 @@ from nicegui import ui
 
 from .chart import variable_metadata
 from .config_logic import (
+    dependency_draft_changes,
     range_draft_changes,
     update_absolute_corrections,
+    update_dependency_checks,
     update_exclude_dates,
     update_range_enabled,
     update_range_overrides,
@@ -39,8 +41,12 @@ class ConfigService:
         """Persist the current draft edits and refresh editor-derived state."""
         try:
             range_changes = range_draft_changes(self.state.range_drafts)
+            dependency_changes = dependency_draft_changes(
+                self.state.dependency_drafts
+            )
             if (
                 not range_changes
+                and not dependency_changes
                 and not self.state.exclusion_drafts
                 and not self.state.absolute_drafts
             ):
@@ -48,6 +54,7 @@ class ConfigService:
             config = self.provider.load_l2_config(self.site)
             config = update_range_overrides(config, range_changes)
             config = update_range_enabled(config, self.state.range_drafts)
+            config = update_dependency_checks(config, dependency_changes)
             config = update_exclude_dates(config, self.state.exclusion_drafts)
             config = update_absolute_corrections(config, self.state.absolute_drafts)
             revision = self.provider.save_l2_config(
@@ -58,6 +65,7 @@ class ConfigService:
             return False
 
         self.state.range_drafts.clear()
+        self.state.dependency_drafts.clear()
         self.state.exclusion_drafts.clear()
         self.state.absolute_drafts.clear()
         self.state.resolved_config = self.provider.resolved_l2_config(self.site)

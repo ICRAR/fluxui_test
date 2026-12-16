@@ -351,7 +351,7 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 "      - start: 2024-06-01 00:00:00\n"
                 "        end: 2024-07-01 00:00:00\n"
                 "        comment: signed values\n"
-                "    dependency_check: [Ta_2m]\n",
+                "    dependency_check: [Ta_2m] # keep dependency comment\n",
                 encoding="utf-8",
             )
 
@@ -387,7 +387,8 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertIn("site: TestSite", text)
             self.assertIn("paths: {}", text)
             self.assertIn("dependency_check:", text)
-            self.assertIn("- Ta_2m", text)
+            self.assertIn("[Ta_2m] # keep dependency comment", text)
+            self.assertIn("# keep dependency comment", text)
             self.assertIn("lower: -1.0", text)
             self.assertIn("upper: 25.0", text)
 
@@ -604,6 +605,36 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 field["default_value"], {"lower": -1.0, "upper": 25.0}
             )
 
+    def test_dependency_override_reports_derived_inherited_dependencies(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "site_configs" / "operational" / "L2" / "TestSite.yml"
+            config.parent.mkdir(parents=True)
+            config.write_text(
+                "site: TestSite\n"
+                "variables:\n"
+                "  AH_2m:\n"
+                "    dependency_check: [Ta_2m]\n",
+                encoding="utf-8",
+            )
+            dataset = xr.Dataset(
+                {
+                    "Ta_2m": ("time", np.array([1.0])),
+                    "RH_2m": ("time", np.array([50.0])),
+                    "AH_2m": ("time", np.array([5.0])),
+                },
+                coords={"time": pd.date_range("2025-01-01", periods=1)},
+            )
+            provider = LocalProvider(data_root=root)
+            with mock.patch.object(provider, "ensure_l1", return_value=dataset):
+                resolved = provider.resolved_l2_config("TestSite")
+
+        field = resolved["AH_2m"]["fields"]["dependency_check"]
+        self.assertEqual(field["source"], "site")
+        self.assertEqual(field["value"], ["Ta_2m"])
+        self.assertEqual(field["default_value"], ["Ta_2m", "RH_2m"])
+        self.assertEqual(field["default_source"], "derived")
+
     def test_resolved_config_reports_fluxcore_default_bounds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -719,6 +750,7 @@ class TestYamlCommentPreservation(unittest.TestCase):
                 provider.applied_absolute_corrections("TestSite"),
                 expected_absolute,
             )
+            expected_dependencies = {"Fco2": ["Ta_2m"]}
             metadata = json.loads(
                 (root / "processed" / "TestSite_L2_variables.json").read_text(
                     encoding="utf-8"
@@ -729,10 +761,18 @@ class TestYamlCommentPreservation(unittest.TestCase):
             self.assertEqual(
                 metadata["absolute_corrections"], expected_absolute
             )
+            self.assertEqual(
+                metadata["qc_summary"]["dependency_checks"],
+                expected_dependencies,
+            )
             summary = provider.applied_qc_summary("TestSite")
             self.assertIsNotNone(summary)
             assert summary is not None
             self.assertEqual(summary["dataset_id"], "test-build")
+            self.assertIn("dependency_checks", summary)
+            self.assertEqual(
+                summary.get("dependency_checks"), expected_dependencies
+            )
             self.assertEqual(
                 summary["checks"],
                 {

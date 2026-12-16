@@ -7,7 +7,7 @@ without changing the UI.
 
 from __future__ import annotations
 
-from typing import Any, Protocol, TypedDict, runtime_checkable
+from typing import Any, NotRequired, Protocol, TypedDict, runtime_checkable
 
 import xarray as xr
 
@@ -20,6 +20,7 @@ class AppliedQCSummary(TypedDict):
     dataset_id: str
     checks: dict[str, list[str]]
     flag_codes: dict[str, int]
+    dependency_checks: NotRequired[dict[str, list[str]]]
 
 
 def annual_subset(

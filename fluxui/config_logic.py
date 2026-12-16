@@ -74,6 +74,42 @@ def update_range_enabled(
     return updated
 
 
+def update_dependency_checks(
+    config: dict[str, Any],
+    changes: Mapping[str, Sequence[str] | None],
+) -> dict[str, Any]:
+    """Apply dependency overrides; None restores defaults or derived rules."""
+    updated = deepcopy(config)
+    for variable, dependencies in changes.items():
+        if dependencies is None:
+            spec = updated.get(variable)
+            if spec is not None:
+                spec.pop("dependency_check", None)
+                if not spec:
+                    updated.pop(variable)
+            continue
+
+        if isinstance(dependencies, str) or not dependencies:
+            raise ValueError(
+                f"{variable}: dependency_check must include at least one source"
+            )
+        values = list(dependencies)
+        if any(not isinstance(value, str) or not value.strip() for value in values):
+            raise ValueError(
+                f"{variable}: dependency_check sources must be non-empty names"
+            )
+        if len(values) != len(set(values)):
+            raise ValueError(
+                f"{variable}: dependency_check sources must be unique names"
+            )
+        if variable in values:
+            raise ValueError(
+                f"{variable}: dependency_check cannot reference itself"
+            )
+        updated.setdefault(variable, {})["dependency_check"] = values
+    return updated
+
+
 def _update_date_windows(
     config: dict[str, Any],
     changes: Mapping[str, Sequence[Mapping[str, Any]]],
@@ -292,6 +328,59 @@ def range_draft_changes(
             "upper": float(upper),
         }
     return changes
+
+
+def dependency_draft_changes(
+    drafts: Mapping[str, Mapping[str, Any]],
+) -> dict[str, list[str] | None]:
+    changes: dict[str, list[str] | None] = {}
+    for variable, draft in drafts.items():
+        if draft.get("use_default"):
+            changes[variable] = None
+            continue
+        dependencies = draft.get("dependencies")
+        if not isinstance(dependencies, list) or not dependencies:
+            raise ValueError(
+                f"{variable}: select at least one dependency or restore defaults"
+            )
+        changes[variable] = dependencies
+    return changes
+
+
+def effective_dependency_checks(
+    variable: str,
+    resolved_config: Mapping[str, Mapping[str, Any]],
+    overrides: Mapping[str, Any],
+    drafts: Mapping[str, Mapping[str, Any]],
+) -> list[str]:
+    """Return site edits or the currently resolved default dependencies."""
+    info = (
+        resolved_config.get(variable, {})
+        .get("fields", {})
+        .get("dependency_check", {})
+    )
+    draft = drafts.get(variable)
+    if draft is not None:
+        value = (
+            info.get("default_value")
+            if draft.get("use_default")
+            else draft.get("dependencies")
+        )
+    else:
+        site_value = (overrides.get(variable) or {}).get("dependency_check")
+        value = (
+            site_value
+            if site_value is not None
+            else info.get("value")
+        )
+    return list(value or [])
+
+
+def dependency_settings_differ(
+    current: Sequence[str], applied: Sequence[str]
+) -> bool:
+    """Compare dependency sets; list order does not change check behavior."""
+    return set(current) != set(applied)
 
 
 def range_draft_has_bounds(draft: Mapping[str, Any]) -> bool:

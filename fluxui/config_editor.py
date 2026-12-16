@@ -16,8 +16,11 @@ from .config_logic import (
     check_settings_differ,
     current_date_windows,
     date_window_row_state,
+    dependency_settings_differ,
+    effective_dependency_checks,
     selected_check_variables,
 )
+from .dependency_editor import render_dependency_row
 from .exclusion_editor import (
     _ABSOLUTE_WINDOW_LABELS,
     _EXCLUSION_WINDOW_LABELS,
@@ -68,15 +71,26 @@ class ConfigEditor:
         applied_ranges = self.state.applied_ranges
         applied_exclusions = self.state.applied_exclusions
         applied_absolutes = self.state.applied_absolutes
+        applied_summary = self.state.applied_summary
         range_drafts = self.state.range_drafts
         exclusion_drafts = self.state.exclusion_drafts
         absolute_drafts = self.state.absolute_drafts
+        dependency_drafts = self.state.dependency_drafts
         overrides = self.state.overrides
         checks_editor.clear()
+        dependency_details_missing = (
+            applied_summary is not None
+            and "dependency_checks" not in applied_summary
+            and any(
+                "dependency_check" in names
+                for names in applied_summary["checks"].values()
+            )
+        )
         if (
             applied_ranges is None
             or applied_exclusions is None
             or applied_absolutes is None
+            or dependency_details_missing
         ):
             applied_status.set_text(
                 "Some applied check details were not recorded for this "
@@ -129,7 +143,7 @@ class ConfigEditor:
             if not range_enabled:
                 current_range = None
 
-            return check_settings_differ(
+            differs = check_settings_differ(
                 current_range,
                 current_date_windows(
                     variable, "exclude_dates", exclusion_drafts, overrides
@@ -141,6 +155,22 @@ class ConfigEditor:
                 ),
                 applied_corrections=applied_absolutes.get(variable, []),
             )
+            applied_dependencies = (
+                applied_summary.get("dependency_checks")
+                if applied_summary is not None
+                else None
+            )
+            if applied_dependencies is not None:
+                differs = differs or dependency_settings_differ(
+                    effective_dependency_checks(
+                        variable,
+                        resolved_config,
+                        overrides,
+                        dependency_drafts,
+                    ),
+                    applied_dependencies.get(variable, []),
+                )
+            return differs
 
         with checks_editor:
             if not variables:
@@ -192,6 +222,12 @@ class ConfigEditor:
                                 overrides, applied_absolutes,
                                 _ABSOLUTE_WINDOW_LABELS,
                             )
+                            initial_dependencies = effective_dependency_checks(
+                                variable,
+                                resolved_config,
+                                overrides,
+                                dependency_drafts,
+                            )
                             initial_windows = exclusion_state["initial_windows"]
                             initial_absolutes = absolute_state["initial_windows"]
                             caption_parts = []
@@ -211,20 +247,33 @@ class ConfigEditor:
                                 )
                             elif has_range:
                                 caption_parts.append("No date exclusions")
-                            elif not initial_absolutes:
+                            base_caption_parts = list(caption_parts)
+                            if initial_dependencies:
+                                caption_parts.append("Dependency check")
+                            if not caption_parts:
                                 caption_parts.append("No checks configured")
 
                             base_caption = " · ".join(caption_parts)
                             indicator_state: dict[str, Any] = {
                                 "variable": variable,
-                                "base_caption": base_caption,
+                                "base_caption_parts": base_caption_parts,
                                 "expansion": None,
                             }
 
                             def update_group_caption(
                                 state: dict[str, Any] = indicator_state,
                             ) -> None:
-                                caption = state["base_caption"]
+                                caption_parts = list(state["base_caption_parts"])
+                                if effective_dependency_checks(
+                                    state["variable"],
+                                    resolved_config,
+                                    overrides,
+                                    dependency_drafts,
+                                ):
+                                    caption_parts.append("Dependency check")
+                                if not caption_parts:
+                                    caption_parts.append("No checks configured")
+                                caption = " · ".join(caption_parts)
                                 if variable_settings_differ(state["variable"]):
                                     caption += " · Differs from dataset"
                                 expansion = state["expansion"]
@@ -267,4 +316,7 @@ class ConfigEditor:
                                     exclusion_state["source_text"],
                                     update_group_caption,
                                     _EXCLUSION_WINDOW_LABELS,
+                                )
+                                render_dependency_row(
+                                    self, variable, update_group_caption
                                 )

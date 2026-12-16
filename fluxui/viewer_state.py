@@ -19,6 +19,11 @@ class RangeDraft(TypedDict):
     enabled: NotRequired[bool]
 
 
+class DependencyDraft(TypedDict):
+    use_default: bool
+    dependencies: list[str]
+
+
 class DateWindowDraft(TypedDict, total=False):
     start: Any
     end: Any
@@ -40,6 +45,7 @@ class ViewerState:
     overrides: dict[str, Any]
     applied_absolutes: dict[str, list[dict[str, Any]]] | None = None
     range_drafts: dict[str, RangeDraft] = field(default_factory=dict)
+    dependency_drafts: dict[str, DependencyDraft] = field(default_factory=dict)
     exclusion_drafts: dict[str, list[DateWindowDraft]] = field(
         default_factory=dict
     )

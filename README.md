@@ -200,10 +200,11 @@ The current viewer provides:
 - a QC-flag summary with the selected range's record count and a breakdown by
   applied check
 - effective L2 checks with read-only fluxcore range defaults, editable
-  site-specific range overrides, editable absolute-correction and date-exclusion
-  windows, and draggable green range-check bounds that can be toggled on and
-  off; each range check, absolute correction, and exclusion window can be
-  enabled or disabled independently
+  site-specific range overrides, dependency-check sources with inherited
+  defaults, editable absolute-correction and date-exclusion windows, and
+  draggable green range-check bounds that can be toggled on and off; range
+  checks, absolute corrections, and exclusion windows can be enabled or
+  disabled independently
 - draft saving and an L2 rebuild to apply check changes
 - mouse-wheel zoom and a timeline slider
 

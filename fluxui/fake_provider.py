@@ -57,6 +57,14 @@ class FakeProvider:
         corrections = self.config.get("Fco2", {}).get("absolute")
         if corrections:
             fields["absolute"] = {"value": corrections, "source": "site"}
+        dependencies = self.config.get("Fco2", {}).get("dependency_check")
+        if dependencies is not None:
+            fields["dependency_check"] = {
+                "value": dependencies,
+                "source": "site",
+                "default_value": None,
+                "default_source": None,
+            }
         return {
             "Fco2": {
                 "fields": fields
@@ -98,7 +106,7 @@ class FakeProvider:
     def applied_qc_summary(self, site: str) -> AppliedQCSummary | None:
         if self._applied_summary is None:
             return None
-        return {
+        summary: AppliedQCSummary = {
             "dataset_id": self._applied_summary["dataset_id"],
             "checks": {
                 name: list(checks)
@@ -106,6 +114,14 @@ class FakeProvider:
             },
             "flag_codes": dict(self._applied_summary["flag_codes"]),
         }
+        if "dependency_checks" in self._applied_summary:
+            summary["dependency_checks"] = {
+                name: list(dependencies)
+                for name, dependencies in self._applied_summary[
+                    "dependency_checks"
+                ].items()
+            }
+        return summary
 
     def save_l2_config(self, site: str, cfg: dict[str, Any], draft: bool = True) -> str:
         self.config = dict(cfg)
@@ -177,6 +193,11 @@ class FakeProvider:
             "dataset_id": str(self._dataset_revision),
             "checks": checks,
             "flag_codes": dict(FAKE_QC_FLAG_CODES),
+            "dependency_checks": {
+                variable: list(spec["dependency_check"])
+                for variable, spec in self.config.items()
+                if spec.get("dependency_check") is not None
+            },
         }
         return job_id
 
