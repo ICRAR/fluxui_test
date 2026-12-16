@@ -1,0 +1,22 @@
+{
+    "folders": [
+        {
+            "path": "."
+        },
+        {
+            "path": "../site_configs"
+        },
+        {
+            "path": "../fluxcore"
+        },
+        {
+            "path": "../TERN-EP_flux_data_pipeline"
+        },
+        {
+            "path": "../PyFluxPro"
+        },
+        {
+            "path": "../Examples"
+        }
+    ]
+}

@@ -1,0 +1,9 @@
+"""Shared visual tokens for the NiceGUI viewer."""
+
+SILVER = "#C4BBAF"
+TAUPE = "#A5978B"
+MAUVE_BARK = "#5C4742"
+TERRACOTTA_CLAY = "#8D5B4C"
+ESPRESSO = "#5A2A27"
+EUCALYPTUS = "#7C5151"
+RANGE_GREEN = "#5E8C61"

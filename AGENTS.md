@@ -2,12 +2,25 @@
 
 ## Architecture
 
-- This is a standalone NiceGUI viewer for fluxcore L2 quality control. The UI
-  in `fluxui/app.py` uses the `FluxProvider` protocol in `fluxui/provider.py`;
-  keep fluxcore and filesystem processing in `LocalProvider`, not the UI.
+- This is a standalone NiceGUI viewer for fluxcore L2 quality control.
+  `fluxui/app.py` orchestrates the page and wires it to the `FluxProvider`
+  protocol. Use the module boundaries rather than returning to `app.py`:
+  `chart.py` builds serializable options, `qc_summary.py` summarizes applied
+  QC, `range_chart.py` and `range_chart.js` own the browser chart component,
+  `config_editor.py` composes `range_editor.py` and `exclusion_editor.py`, and
+  `config_service.py` owns draft persistence and L2 job orchestration. Keep
+  fluxcore and filesystem processing in `local_provider.py`, not the UI.
 - When changing the provider contract, keep `LocalProvider`, `FakeProvider`,
   callers, and tests consistent. L2 runs are background jobs in the local
   provider, not pipeline tasks.
+- Keep `fluxui/theme.py` as the single source of theme color values.
+  `styles.py` converts those values to CSS custom properties and combines them
+  with `viewer.css`; put selectors and layout in CSS and use semantic classes
+  from Python. Do not duplicate theme hex values in CSS or `.style(...)`.
+- NiceGUI registers only the custom component JavaScript named by
+  `RangeChart`; keep `range_chart.js` self-contained. Its old helper modules are
+  still directly imported by Node tests and must not become browser imports
+  unless NiceGUI resource registration is added.
 - Python 3.12 is the minimum supported version. See `README.md` for setup and
   application usage.
 
@@ -46,8 +59,10 @@
 - QC codes 0 and 10 are usable. The flagged L1 overlay is aligned to L2 by
   timestamp; only finite displayed overlay values and finite L2 values affect
   the y-axis limits.
-- Chart options use `TypedDict` types in `fluxui/app.py`. Pass a plain
-  `dict(options)` to NiceGUI's `ui.echart` to satisfy its dictionary interface.
+- Chart options use `TypedDict` types in `fluxui/chart.py`. `RangeChart`
+  receives a plain `dict(options)` and should preserve dataZoom state during
+  bound-only updates by calling `update_range()` instead of rebuilding the
+  chart.
 
 ## Validation
 
@@ -59,12 +74,15 @@ editable fluxcore checkout. The test suite uses synthetic data:
 git -C ../fluxcore checkout 79e92af776d6f737c0085c10550b614b371a86d9
 python -m pip install -e ../fluxcore
 python -m pip install -e '.[test,dev]'
-python -m unittest discover -s tests
+python -m unittest discover -s tests -q
 ruff check .
-python -m pyright
+pyright --pythonpath .venv/bin/python
 ```
 
 Use focused unittest discovery when appropriate. `pyrightconfig.json` is the
 authoritative Pyright configuration: it checks `fluxui` and `tests` in standard
 mode targeting Python 3.12. A `pyrightconfig.json` takes precedence over
 `[tool.pyright]` in `pyproject.toml`.
+- For browser or component changes, run the app from the project root and
+  verify the Network/Console in a fresh page. Custom-component 404s and a blank
+  `#app` are a useful signal of an unserved relative JavaScript import.

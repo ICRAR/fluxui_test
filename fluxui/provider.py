@@ -11,6 +11,8 @@ from typing import Any, Protocol, TypedDict, runtime_checkable
 
 import xarray as xr
 
+from .types import AppliedRange
+
 
 class AppliedQCSummary(TypedDict):
     """Checks and flag codes recorded for one specific L2 dataset."""
@@ -49,7 +51,7 @@ class FluxProvider(Protocol):
         """Return effective checks per variable, tagged by source."""
         ...
 
-    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+    def applied_range_checks(self, site: str) -> dict[str, AppliedRange] | None:
         """Return the checks recorded for the built L2 dataset, if available."""
         ...
 
