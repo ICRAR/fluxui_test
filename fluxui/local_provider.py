@@ -47,6 +47,7 @@ from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.tokens import CommentToken
 
 from .provider import AppliedQCSummary, annual_subset
+from .types import AppliedRange
 
 DEFAULT_DATA_ROOT = Path(__file__).resolve().parents[1] / "data"
 FIXTURE_METADATA_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -659,7 +660,7 @@ class LocalProvider:
             raise ValueError(f"Invalid variable metadata in {path}")
         return payload
 
-    def applied_range_checks(self, site: str) -> dict[str, dict[str, Any]] | None:
+    def applied_range_checks(self, site: str) -> dict[str, AppliedRange] | None:
         """Return the range checks recorded when this site's L2 file was built."""
         payload = self._read_applied_metadata(site)
         if payload is None:
@@ -673,7 +674,7 @@ class LocalProvider:
                 "'range_checks' must be a mapping"
             )
 
-        validated: dict[str, dict[str, Any]] = {}
+        validated: dict[str, AppliedRange] = {}
         for variable, spec in range_checks.items():
             if not isinstance(spec, dict):
                 raise ValueError(
@@ -705,7 +706,11 @@ class LocalProvider:
                     f"Invalid applied range metadata for {site}/{variable}: "
                     "lower must be less than upper"
                 )
-            validated[str(variable)] = {**spec, "lower": lower, "upper": upper}
+            validated[str(variable)] = AppliedRange(
+                lower=lower,
+                upper=upper,
+                source=str(spec.get("source", "unknown")),
+            )
         return validated
 
     def applied_exclude_dates(

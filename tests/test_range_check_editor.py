@@ -3,10 +3,7 @@
 import unittest
 from datetime import datetime
 
-from fluxui.app import (
-    _ABSOLUTE_WINDOW_LABELS,
-    _EXCLUSION_WINDOW_LABELS,
-    applied_window_help,
+from fluxui.config_logic import (
     check_settings_differ,
     current_date_windows,
     date_window_row_state,
@@ -18,6 +15,11 @@ from fluxui.app import (
     update_exclude_dates,
     update_range_enabled,
     update_range_overrides,
+)
+from fluxui.exclusion_editor import (
+    _ABSOLUTE_WINDOW_LABELS,
+    _EXCLUSION_WINDOW_LABELS,
+    applied_window_help,
 )
 
 

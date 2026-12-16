@@ -25,7 +25,6 @@ from fluxcore.services.metadata.qc_config_schema import (
     VariableQCSpec,
 )
 
-from fluxui.app import build_qc_summary, provider_applied_qc_summary
 from fluxui.fake_provider import FakeProvider
 from fluxui.local_provider import (
     LocalProvider,
@@ -34,6 +33,7 @@ from fluxui.local_provider import (
     _pop_window_enabled,
     export_netcdf,
 )
+from fluxui.qc_summary import build_qc_summary, provider_applied_qc_summary
 
 
 class TestFakeProvider(unittest.TestCase):
