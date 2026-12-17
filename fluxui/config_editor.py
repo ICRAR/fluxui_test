@@ -42,6 +42,7 @@ class ConfigEditor:
         start_control: Input,
         end_control: Input,
         show_flagged_control: Checkbox,
+        show_pre_l2_control: Checkbox,
     ) -> None:
         self.provider = provider
         self.site = site
@@ -52,6 +53,7 @@ class ConfigEditor:
         self.start_control = start_control
         self.end_control = end_control
         self.show_flagged_control = show_flagged_control
+        self.show_pre_l2_control = show_pre_l2_control
         self.refresh_callback: Callable[..., None] = lambda **_kwargs: None
 
     def bind_refresh(self, callback: Callable[..., None]) -> None:

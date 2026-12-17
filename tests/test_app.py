@@ -32,7 +32,7 @@ from fluxui.provider import AppliedQCSummary, FluxProvider
 from fluxui.qc_summary import build_qc_summary, provider_applied_qc_summary
 from fluxui.range_chart import RangeChart
 from fluxui.styles import VIEWER_CSS, VIEWER_CSS_PATH
-from fluxui.theme import RANGE_GREEN, TERRACOTTA_CLAY
+from fluxui.theme import PRE_L2_BLUE, QC_FLAG_RED, RANGE_GREEN, TERRACOTTA_CLAY
 from fluxui.viewer_state import ViewerState
 
 
@@ -42,6 +42,8 @@ class TestViewerStyles(unittest.TestCase):
         self.assertIn(
             f"--fluxui-terracotta: {TERRACOTTA_CLAY}", VIEWER_CSS
         )
+        self.assertIn(f"--fluxui-pre-l2-blue: {PRE_L2_BLUE}", VIEWER_CSS)
+        self.assertIn(f"--fluxui-qc-flag-red: {QC_FLAG_RED}", VIEWER_CSS)
         self.assertNotIn(TERRACOTTA_CLAY, VIEWER_CSS_PATH.read_text())
 
         app_source = Path(app_module.__file__).read_text()
@@ -210,6 +212,118 @@ class TestChartAxisLimits(unittest.TestCase):
         self.assertEqual(
             options["series"][1]["data"],
             [["2025-01-01T01:00:00", 100.0], ["2025-01-01T01:30:00", -50.0]],
+        )
+
+    def test_pre_l2_overlay_is_opt_in_and_expands_axis_limits(self) -> None:
+        options = self.chart(False, self.l1)
+        self.assertEqual(len(options["series"]), 1)
+
+        options = build_chart_options(
+            self.l2,
+            self.l1,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            show_pre_l2=True,
+        )
+
+        self.assertEqual(len(options["series"]), 2)
+        self.assertEqual(options["series"][0]["name"], "Fco2 (pre-L2)")
+        pre_series = options["series"][0]
+        assert pre_series["type"] == "line"
+        self.assertEqual(pre_series["lineStyle"]["color"], PRE_L2_BLUE)
+        self.assertEqual(
+            options["series"][0]["data"][:2],
+            [
+                ["2025-01-01T00:00:00", 1000.0],
+                ["2025-01-01T00:30:00", -1000.0],
+            ],
+        )
+        self.assertEqual(
+            options["series"][0]["data"][4:],
+            [
+                ["2025-01-01T02:00:00", None],
+                ["2025-01-01T02:30:00", None],
+                ["2025-01-01T03:00:00", None],
+            ],
+        )
+        self.assert_axis_limits(options, -1100.0, 1100.0)
+        self.assertEqual(
+            chart_data_bounds(
+                self.l2,
+                self.l1,
+                ["Fco2"],
+                "2025-01-01",
+                "2025-01-01",
+                False,
+                show_pre_l2=True,
+            ),
+            (-1000.0, 1000.0),
+        )
+
+    def test_pre_l2_overlay_does_not_require_flagged_overlay(self) -> None:
+        options = build_chart_options(
+            self.l2,
+            self.l1,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            True,
+            show_pre_l2=True,
+        )
+
+        self.assertEqual(
+            [series["name"] for series in options["series"]],
+            ["Fco2 (pre-L2)", "Fco2 ()", "Fco2 (QC-flagged)"],
+        )
+        flagged_series = options["series"][-1]
+        assert flagged_series["type"] == "scatter"
+        self.assertEqual(flagged_series["itemStyle"]["color"], QC_FLAG_RED)
+
+    def test_pre_l2_overlay_reveals_date_exclusion_but_hides_qc_outlier(
+        self,
+    ) -> None:
+        self.l2["Fco2_QCFlag"].values[:] = [0, 10, 16, 2, 2, 2, 2]
+        self.l2["Fco2_QCFlag"].attrs.update(
+            {
+                "flag_values": [0, 2, 10, 16],
+                "flag_meanings": "good range_check corrected exclude_dates",
+            }
+        )
+        options = build_chart_options(
+            self.l2,
+            self.l1,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            show_pre_l2=True,
+        )
+
+        self.assertEqual(
+            options["series"][0]["data"][:4],
+            [
+                ["2025-01-01T00:00:00", 1000.0],
+                ["2025-01-01T00:30:00", -1000.0],
+                ["2025-01-01T01:00:00", 100.0],
+                ["2025-01-01T01:30:00", None],
+            ],
+        )
+        self.assertEqual(
+            chart_data_bounds(
+                self.l2,
+                self.l1,
+                ["Fco2"],
+                "2025-01-01",
+                "2025-01-01",
+                False,
+                show_pre_l2=True,
+            ),
+            (-1000.0, 1000.0),
         )
 
     def test_overlay_bounds_use_declared_usable_codes(self) -> None:
