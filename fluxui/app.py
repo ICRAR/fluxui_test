@@ -369,7 +369,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 bool(show_flagged.value),
                 applied=state.applied_summary,
                 range_bounds=range_bounds,
-                range_visible=state.range_visibility.get(variable, True),
+                range_visible=state.range_visibility.get(variable, False),
                 show_pre_l2=bool(show_pre_l2.value),
             )
             plot_area.clear()
@@ -378,7 +378,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     dict(options),
                     range_bounds,
                     data_bounds,
-                    state.range_visibility.get(variable, True),
+                    state.range_visibility.get(variable, False),
                     variable,
                 ).classes("range-chart w-full h-full")
                 state.chart_ref[variable] = chart
@@ -429,7 +429,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                         chart.update_range(
                             graph_bounds,
                             data_bounds,
-                            state.range_visibility.get(variable, True),
+                            state.range_visibility.get(variable, False),
                         )
                         return
                     state.range_drafts[variable] = RangeDraft(
@@ -447,7 +447,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     chart.update_range(
                         draft_bounds,
                         data_bounds,
-                        state.range_visibility.get(variable, True),
+                        state.range_visibility.get(variable, False),
                     )
 
                 chart.on_range_drag(handle_range_drag)

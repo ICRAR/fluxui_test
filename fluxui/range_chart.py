@@ -52,3 +52,4 @@ class RangeChart(EChart, component="range_chart.js", default_classes="nicegui-ec
         self._props["range-data-bounds"] = data_bounds
         self._props["range-visible"] = visible
         self.update()
+        self.run_method("updateRange", bounds, data_bounds, visible)

@@ -56,25 +56,29 @@ function expandAxisAtPixel(
   return { min, max, anchorY: pointerY, direction: null };
 }
 
-function syncRange(component) {
-  if (!component.chart || !component.rangeBounds || component.dragging) return;
+function syncRange(component, overrides = {}) {
+  const rangeBounds = overrides.rangeBounds ?? component.rangeBounds;
+  const rangeDataBounds =
+    overrides.rangeDataBounds ?? component.rangeDataBounds;
+  const rangeVisible = overrides.rangeVisible ?? component.rangeVisible;
+  if (!component.chart || !rangeBounds || component.dragging) return;
   const grid = component.chart
     .getModel()
     .getComponent("grid")
     .coordinateSystem.getRect();
   const lowerY = component.chart.convertToPixel(
     { yAxisIndex: 0 },
-    component.rangeBounds.lower,
+    rangeBounds.lower,
   );
   const upperY = component.chart.convertToPixel(
     { yAxisIndex: 0 },
-    component.rangeBounds.upper,
+    rangeBounds.upper,
   );
   component.chart.setOption({
     yAxis: axisBounds(
-      component.rangeDataBounds,
-      component.rangeBounds,
-      component.rangeVisible,
+      rangeDataBounds,
+      rangeBounds,
+      rangeVisible,
     ),
     graphic: [
       {
@@ -88,12 +92,12 @@ function syncRange(component) {
   const groups = {};
   const displayList = component.chart.getZr().storage.getDisplayList();
   for (const name of ["range-lower", "range-upper"]) {
-    const group = displayList.find(
-      (element) => element.parent?.id === name,
-    )?.parent;
+    const group =
+      displayList.find((element) => element.parent?.id === name)?.parent ||
+      component.rangeGroups?.[name];
     if (!group) continue;
     groups[name] = group;
-    component.rangeVisible ? group.show() : group.hide();
+    rangeVisible ? group.show() : group.hide();
     group.ondragstart = () => {
       if (!component.rangeBounds) return;
       component.dragging = true;
@@ -346,6 +350,9 @@ export default {
     },
     syncRange() {
       syncRange(this);
+    },
+    updateRange(rangeBounds, rangeDataBounds, rangeVisible) {
+      syncRange(this, { rangeBounds, rangeDataBounds, rangeVisible });
     },
     onRangeDrag(group, event) {
       onRangeDrag(this, group, event);

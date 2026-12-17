@@ -231,7 +231,7 @@ def render_range_row(
                     applied=applied_summary,
                     show_pre_l2=bool(show_pre_l2.value),
                 ),
-                range_visibility.get(variable_name, True),
+                range_visibility.get(variable_name, False),
             )
 
         def persist_draft(
@@ -264,7 +264,7 @@ def render_range_row(
         enabled_checkbox.on_value_change(lambda _event: persist_draft())
 
         with ui.row().classes("items-center no-wrap gap-1"):
-            lines_visible = range_visibility.get(variable, True)
+            lines_visible = range_visibility.get(variable, False)
             visibility_button = add_action_button(
                 "visibility" if lines_visible else "visibility_off",
                 (
@@ -279,7 +279,7 @@ def render_range_row(
                 variable_name: str = variable,
                 button: Button = visibility_button,
             ) -> None:
-                visible = not range_visibility.get(variable_name, True)
+                visible = not range_visibility.get(variable_name, False)
                 range_visibility[variable_name] = visible
                 button.set_icon(
                     "visibility" if visible else "visibility_off"
@@ -291,31 +291,7 @@ def render_range_row(
                 button.tooltip(
                     "Hide range lines" if visible else "Show range lines"
                 )
-                chart = chart_ref.get(variable_name)
-                if chart is not None:
-                    start = start_date.value
-                    end = end_date.value
-                    if not start or not end:
-                        return
-                    data_bounds = chart_data_bounds(
-                        l2,
-                        l1,
-                        [variable_name],
-                        start,
-                        end,
-                        bool(show_flagged.value),
-                        applied=applied_summary,
-                        show_pre_l2=bool(show_pre_l2.value),
-                    )
-                    bounds = graph_range_bounds(
-                        variable_name,
-                        applied_ranges,
-                        range_drafts,
-                        resolved_config,
-                        overrides,
-                    )
-                    if bounds is not None:
-                        chart.update_range(bounds, data_bounds, visible)
+                refresh()
 
             visibility_button.on_click(toggle_range_visibility)
 

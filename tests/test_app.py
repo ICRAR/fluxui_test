@@ -478,6 +478,7 @@ class TestRangeCheckGraph(unittest.TestCase):
             "2025-01-01",
             False,
             range_bounds={"lower": -5.0, "upper": 10.0},
+            range_visible=True,
         )
 
         graphic = options.get("graphic")
@@ -671,6 +672,8 @@ class TestRangeCheckGraph(unittest.TestCase):
 
         self.assertEqual(chart._props["range-bounds"]["upper"], 11.0)
         self.assertNotIn("dataZoom", chart._props)
+        source = Path(__file__).parents[1].joinpath("fluxui", "range_chart.js")
+        self.assertIn("updateRange", source.read_text(encoding="utf-8"))
 
     def test_range_chart_logic_syncs_visibility_and_emits_drag(self) -> None:
         module_path = (
@@ -691,14 +694,17 @@ class TestRangeCheckGraph(unittest.TestCase):
           item.parent.hide = () => item.parent.visible = false;
         }}
         let option;
+        let displayList = groups;
         const chart = {{
           getModel: () => ({{getComponent: () => ({{coordinateSystem: {{
             getRect: () => ({{x: 3, width: 200}})
           }}}})}}),
           convertToPixel: (_axis, value) => 100 - value,
           convertFromPixel: (_axis, value) => 100 - value,
-          setOption: value => option = value,
-          getZr: () => ({{storage: {{getDisplayList: () => groups}}}})
+          setOption: value => {{
+            option = value;
+          }},
+          getZr: () => ({{storage: {{getDisplayList: () => displayList}}}})
         }};
         const component = {{
           chart,
@@ -714,6 +720,9 @@ class TestRangeCheckGraph(unittest.TestCase):
             module.finishRangeDrag(component, group, name),
           $emit: (name, payload) => emitted.push({{name, payload}})
         }};
+        module.syncRange(component);
+        displayList = [];
+        component.rangeVisible = true;
         module.syncRange(component);
         module.finishRangeDrag(component, {{y: 72}}, 'range-upper');
         console.log(JSON.stringify({{
@@ -731,7 +740,7 @@ class TestRangeCheckGraph(unittest.TestCase):
         )
         state = json.loads(result.stdout)
 
-        self.assertEqual(state["visibility"], [False, False])
+        self.assertEqual(state["visibility"], [True, True])
         self.assertEqual(state["option"]["graphic"][0]["elements"][0]["left"], 3)
         self.assertEqual(
             state["emitted"][0],
@@ -987,9 +996,24 @@ class TestRangeCheckGraph(unittest.TestCase):
             "2025-01-01",
             False,
             range_bounds={"lower": -50.0, "upper": 100.0},
+            range_visible=True,
         )
 
         self.assert_axis_limits_include(options, -50.0, 100.0)
+
+    def test_range_bounds_are_hidden_by_default(self) -> None:
+        options = build_chart_options(
+            self.l2,
+            None,
+            variable_metadata(self.l2),
+            ["Fco2"],
+            "2025-01-01",
+            "2025-01-01",
+            False,
+            range_bounds={"lower": -50.0, "upper": 100.0},
+        )
+
+        self.assert_axis_limits_include(options, 1.0, 2.0)
 
     def test_invalid_or_incomplete_draft_is_not_plotted(self) -> None:
         for draft in (

@@ -189,7 +189,7 @@ def build_chart_options(
     *,
     applied: AppliedQCSummary | None = None,
     range_bounds: dict[str, float] | None = None,
-    range_visible: bool = True,
+    range_visible: bool = False,
     show_pre_l2: bool = False,
 ) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
