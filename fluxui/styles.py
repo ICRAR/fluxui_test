@@ -6,6 +6,8 @@ from .theme import (
     ESPRESSO,
     EUCALYPTUS,
     MAUVE_BARK,
+    PRE_L2_BLUE,
+    QC_FLAG_RED,
     RANGE_GREEN,
     SILVER,
     TAUPE,
@@ -22,6 +24,8 @@ THEME_CSS = f"""
   --fluxui-terracotta: {TERRACOTTA_CLAY};
   --fluxui-espresso: {ESPRESSO};
   --fluxui-eucalyptus: {EUCALYPTUS};
+  --fluxui-pre-l2-blue: {PRE_L2_BLUE};
+  --fluxui-qc-flag-red: {QC_FLAG_RED};
   --fluxui-range-green: {RANGE_GREEN};
 }}
 """

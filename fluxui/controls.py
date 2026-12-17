@@ -22,6 +22,7 @@ class ControlsPane:
     start_date: Input
     end_date: Input
     show_flagged: Checkbox
+    show_pre_l2: Checkbox
     summary_records: Label
     summary_status: Label
     summary_table: Table
@@ -78,6 +79,9 @@ def render_controls_pane(
             show_flagged = ui.checkbox(
                 "Show QC-flagged values from L1", value=False
             ).classes("text-sm")
+            show_pre_l2 = ui.checkbox(
+                "Show pre-L2 data (usable L1)", value=False
+            ).classes("text-sm")
 
             ui.separator()
             ui.label("QC summary for the selected range").classes(
@@ -118,6 +122,7 @@ def render_controls_pane(
         start_date=start_date,
         end_date=end_date,
         show_flagged=show_flagged,
+        show_pre_l2=show_pre_l2,
         summary_records=summary_records,
         summary_status=summary_status,
         summary_table=summary_table,

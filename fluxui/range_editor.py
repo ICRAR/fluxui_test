@@ -45,6 +45,7 @@ def render_range_row(
     start_date = editor.start_control
     end_date = editor.end_control
     show_flagged = editor.show_flagged_control
+    show_pre_l2 = editor.show_pre_l2_control
     refresh = editor.refresh_callback
     fields = resolved_config.get(variable, {}).get("fields", {})
     range_info = fields.get("range_check")
@@ -228,6 +229,7 @@ def render_range_row(
                     end,
                     bool(show_flagged.value),
                     applied=applied_summary,
+                    show_pre_l2=bool(show_pre_l2.value),
                 ),
                 range_visibility.get(variable_name, True),
             )
@@ -303,6 +305,7 @@ def render_range_row(
                         end,
                         bool(show_flagged.value),
                         applied=applied_summary,
+                        show_pre_l2=bool(show_pre_l2.value),
                     )
                     bounds = graph_range_bounds(
                         variable_name,

@@ -194,9 +194,9 @@ The current viewer provides:
 
 - single-variable time-series selection
 - a single padded y-axis fitted to the selected L2 data and, when enabled,
-  the displayed QC-flagged L1 values
+  the displayed pre-L2 or QC-flagged L1 values
 - compact start/end date inputs with on-demand calendar pickers
-- an optional rejected-value overlay from L1
+- optional usable pre-L2 and rejected-value overlays from L1
 - a QC-flag summary with the selected range's record count and a breakdown by
   applied check
 - effective L2 checks with read-only fluxcore range defaults, editable

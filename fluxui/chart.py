@@ -26,7 +26,14 @@ from .qc_summary import (
 from .qc_summary import (
     select_date_range as _select_date_range,
 )
-from .theme import ESPRESSO, SILVER, TAUPE, TERRACOTTA_CLAY
+from .theme import (
+    ESPRESSO,
+    PRE_L2_BLUE,
+    QC_FLAG_RED,
+    SILVER,
+    TAUPE,
+    TERRACOTTA_CLAY,
+)
 from .types import VariableMetadata
 
 
@@ -100,6 +107,27 @@ def variable_options(meta: dict[str, VariableMetadata]) -> dict[str, str]:
         for name, item in sorted(meta.items())
     }
 
+
+def _pre_l2_values(
+    l2: xr.Dataset,
+    l1: xr.Dataset,
+    name: str,
+    applied: AppliedQCSummary | None,
+) -> np.ndarray:
+    """Return aligned raw values, retaining exclusions but hiding QC failures."""
+    values = np.asarray(
+        l1[name].reindex(time=l2["time"]).to_numpy(), dtype=float
+    ).copy()
+    flag_name = f"{name}_QCFlag"
+    if flag_name in l2:
+        flag_da = l2[flag_name]
+        flags = np.asarray(flag_da.to_numpy(), dtype=int)
+        codes = _qc_code_map(flag_da, applied)
+        pre_l2_codes = (*_good_codes(codes), codes.get("exclude_dates", 6))
+        values[~np.isin(flags, pre_l2_codes)] = np.nan
+    return values
+
+
 def chart_data_bounds(
     l2: xr.Dataset,
     l1: xr.Dataset | None,
@@ -109,6 +137,7 @@ def chart_data_bounds(
     show_flagged: bool,
     *,
     applied: AppliedQCSummary | None = None,
+    show_pre_l2: bool = False,
 ) -> tuple[float, float] | None:
     """Return finite selected-series bounds without range-check values."""
     finite: list[float] = []
@@ -120,6 +149,12 @@ def chart_data_bounds(
         usable = values[np.isfinite(values)]
         if usable.size:
             finite.extend((float(usable.min()), float(usable.max())))
+
+        if show_pre_l2 and l1_sub is not None and name in l1_sub:
+            pre_values = _pre_l2_values(l2_sub, l1_sub, name, applied)
+            usable_pre = pre_values[np.isfinite(pre_values)]
+            if usable_pre.size:
+                finite.extend((float(usable_pre.min()), float(usable_pre.max())))
 
         flag_name = f"{name}_QCFlag"
         if (
@@ -155,6 +190,7 @@ def build_chart_options(
     applied: AppliedQCSummary | None = None,
     range_bounds: dict[str, float] | None = None,
     range_visible: bool = True,
+    show_pre_l2: bool = False,
 ) -> ChartOptions:
     """Build ECharts options for the selected variables and date range."""
     if applied is not None and l2.attrs.get("qc_summary_id") != applied["dataset_id"]:
@@ -172,6 +208,35 @@ def build_chart_options(
     for name in names:
         item = meta[name]
         label = f"{name} ({item['units']})"
+
+        if show_pre_l2 and l1_sub is not None and name in l1_sub:
+            pre_label = f"{name} (pre-L2)"
+            pre_values = _pre_l2_values(l2_sub, l1_sub, name, applied)
+            finite_pre = pre_values[np.isfinite(pre_values)]
+            if finite_pre.size:
+                finite_min.append(float(finite_pre.min()))
+                finite_max.append(float(finite_pre.max()))
+            pre_data: list[list[str | float | None]] = [
+                [
+                    times[i].isoformat(),
+                    None if not np.isfinite(pre_values[i]) else float(pre_values[i]),
+                ]
+                for i in range(pre_values.size)
+            ]
+            series.append(
+                {
+                    "name": pre_label,
+                    "type": "line",
+                    "showSymbol": False,
+                    "sampling": "lttb",
+                    "connectNulls": False,
+                    "lineStyle": {"width": 1.25, "color": PRE_L2_BLUE},
+                    "itemStyle": {"color": PRE_L2_BLUE},
+                    "data": pre_data,
+                }
+            )
+            legend.append(pre_label)
+
         values = np.asarray(l2_sub[name].to_numpy(), dtype=float)
         finite_values = values[np.isfinite(values)]
         if finite_values.size:
@@ -226,7 +291,7 @@ def build_chart_options(
                             "name": f"{name} (QC-flagged)",
                             "type": "scatter",
                             "symbolSize": 4,
-                            "itemStyle": {"color": "#d32f2f"},
+                            "itemStyle": {"color": QC_FLAG_RED},
                             "data": scatter,
                         }
                     )

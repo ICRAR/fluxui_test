@@ -94,6 +94,12 @@ from .theme import (
     MAUVE_BARK as MAUVE_BARK,
 )
 from .theme import (
+    PRE_L2_BLUE as PRE_L2_BLUE,
+)
+from .theme import (
+    QC_FLAG_RED as QC_FLAG_RED,
+)
+from .theme import (
     RANGE_GREEN as RANGE_GREEN,
 )
 from .theme import (
@@ -205,6 +211,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 start_date = controls.start_date
                 end_date = controls.end_date
                 show_flagged = controls.show_flagged
+                show_pre_l2 = controls.show_pre_l2
                 summary_records = controls.summary_records
                 summary_status = controls.summary_status
                 summary_table = controls.summary_table
@@ -237,9 +244,10 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                     ).tooltip(
                         "Line series show L2 values (QC-flagged records are masked "
                         "to NaN). Red points, when enabled, show the pre-QC L1 "
-                        "values that L2 rejected. Green dashed lines show the "
-                        "range-check lower and upper bounds; drag them to adjust "
-                        "the rule."
+                        "values that L2 rejected. A contrasting line shows the "
+                        "usable pre-L2 L1 series when enabled, omitting records "
+                        "that L2 QC rejected. Green dashed lines show the range-check "
+                        "lower and upper bounds; drag them to adjust the rule."
                     )
 
         with workspace.after:
@@ -305,6 +313,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
             provider, site, checks_editor, applied_status, state,
             var_select, start_date, end_date,
             show_flagged,
+            show_pre_l2,
         )
 
         def render_checks(selected: str | list[str] | None) -> None:
@@ -348,6 +357,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 end,
                 bool(show_flagged.value),
                 applied=state.applied_summary,
+                show_pre_l2=bool(show_pre_l2.value),
             )
             options = build_chart_options(
                 state.l2,
@@ -360,6 +370,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
                 applied=state.applied_summary,
                 range_bounds=range_bounds,
                 range_visible=state.range_visibility.get(variable, True),
+                show_pre_l2=bool(show_pre_l2.value),
             )
             plot_area.clear()
             with plot_area:
@@ -475,6 +486,7 @@ def run(provider: FluxProvider, port: int = 8091, *, reload: bool = False) -> No
         start_date.on_value_change(lambda _event: refresh())
         end_date.on_value_change(lambda _event: refresh())
         show_flagged.on_value_change(lambda _event: refresh())
+        show_pre_l2.on_value_change(lambda _event: refresh())
         refresh(rebuild_checks=True)
 
     cache_options: _RunCacheOptions = (
